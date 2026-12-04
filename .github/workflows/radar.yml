@@ -1,0 +1,51 @@
+name: Actualizar Aurabyte Radar
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+permissions:
+  id-token: write
+concurrency:
+  group: aurabyte-radar
+  cancel-in-progress: false
+jobs:
+  actualizar:
+    if: github.repository == 'josedavidosorio2005/aurabyte-alertas' && (github.event_name == 'workflow_dispatch' || github.event.repository.private == false || vars.RADAR_ENABLE_CRON == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      GH_PUBLIC_READ: ${{ github.token }}
+      RADAR_ORIGIN: https://aurabyte-radar-alertas.helenbasil-8530.chatgpt.site
+    steps:
+      - name: Procesar las fuentes y los envíos pendientes
+        shell: python
+        run: |
+          import json, os, urllib.parse, urllib.request
+          origin = os.environ['RADAR_ORIGIN']
+          base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+          url = base + ('&' if '?' in base else '?') + urllib.parse.urlencode({'audience': origin})
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+          client = urllib.request.build_opener(NoRedirect())
+          def call(url, token, data=None):
+              request = urllib.request.Request(url, data=data, headers={'Authorization': 'Bearer ' + token,'Content-Type':'application/json' if data else 'text/plain','User-Agent':'Aurabyte-Radar'})
+              with client.open(request, timeout=90) as response:
+                  return json.load(response)
+          jwt = call(url, os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'])['value']
+          plan = call(origin + '/api/github-window', jwt).get('plan')
+          if plan:
+              from urllib.parse import urlsplit
+              dest = urlsplit(plan['url'])
+              if (dest.scheme,dest.netloc,dest.path) != ('https','api.github.com','/advisories'):
+                  raise SystemExit('Origen de avisos inesperado')
+              try:
+                  rows = call(plan['url'],os.environ['GH_PUBLIC_READ'])
+                  fields = ['cve_id','ghsa_id','updated_at','summary','description','severity','withdrawn_at']
+                  plan['rows'] = [{k:(str(item[k])[:800] if item.get(k) is not None else None) for k in fields} for item in rows]
+              except urllib.error.HTTPError as err:
+                  print('GitHub Advisory Database:', err.code)
+                  plan = None
+          result = call(origin + '/api/jobs', jwt, json.dumps(plan).encode())
+          for source in result['sources']:
+              print(source['name'], source['error'] or source['lastSuccess'])

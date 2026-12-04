@@ -1,0 +1,48 @@
+name: Conectar un canal de alertas
+on:
+  workflow_dispatch:
+    inputs:
+      canal:
+        description: Canal con secretos configurados
+        type: choice
+        required: true
+        options: [telegram, email, whatsapp]
+permissions:
+  id-token: write
+jobs:
+  conectar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Configurar el proveedor en el servidor de Aurabyte
+        shell: python
+        env:
+          CHANNEL: ${{ inputs.canal }}
+          RESEND_API_KEY: ${{ inputs.canal == 'email' && secrets.RESEND_API_KEY || '' }}
+          EMAIL_FROM: ${{ inputs.canal == 'email' && secrets.EMAIL_FROM || '' }}
+          TELEGRAM_BOT_TOKEN: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
+          TELEGRAM_BOT_NAME: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_NAME || '' }}
+          WA_ACCESS_TOKEN: ${{ inputs.canal == 'whatsapp' && secrets.WA_ACCESS_TOKEN || '' }}
+          WA_PHONE_ID: ${{ inputs.canal == 'whatsapp' && secrets.WA_PHONE_ID || '' }}
+          WA_CONFIRM_TEMPLATE: ${{ inputs.canal == 'whatsapp' && secrets.WA_CONFIRM_TEMPLATE || '' }}
+          WA_ALERT_TEMPLATE: ${{ inputs.canal == 'whatsapp' && secrets.WA_ALERT_TEMPLATE || '' }}
+          WA_LANGUAGE: ${{ vars.WA_LANGUAGE || 'es' }}
+        run: |
+          import json, os, urllib.parse, urllib.request
+          origin = 'https://aurabyte-radar-alertas.helenbasil-8530.chatgpt.site'
+          channel = os.environ['CHANNEL']
+          fields = {'email':['RESEND_API_KEY','EMAIL_FROM'],'telegram':['TELEGRAM_BOT_NAME','TELEGRAM_BOT_TOKEN'],'whatsapp':['WA_ACCESS_TOKEN','WA_PHONE_ID','WA_CONFIRM_TEMPLATE','WA_ALERT_TEMPLATE','WA_LANGUAGE']}[channel]
+          conf = {k:os.environ[k] for k in fields}
+          for k,v in conf.items():
+              if not v: raise SystemExit('Falta configurar ' + k)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          client = urllib.request.build_opener(NoRedirect())
+          base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+          url = base + ('&' if '?' in base else '?') + urllib.parse.urlencode({'audience': origin})
+          req = urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
+          with client.open(req,timeout=20) as r: jwt = json.load(r)['value']
+          conf['channel']=channel
+          req = urllib.request.Request(origin+'/api/configure',data=json.dumps(conf).encode(),headers={'Authorization':'Bearer '+jwt,'Content-Type':'application/json'})
+          with client.open(req,timeout=30) as r: print(json.load(r)['message'])
