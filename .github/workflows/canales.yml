@@ -6,7 +6,7 @@ on:
         description: Canal con secretos configurados
         type: choice
         required: true
-        options: [telegram, email, whatsapp]
+        options: [telegram]
 permissions:
   id-token: write
 jobs:
@@ -19,20 +19,13 @@ jobs:
         shell: python
         env:
           CHANNEL: ${{ inputs.canal }}
-          RESEND_API_KEY: ${{ inputs.canal == 'email' && secrets.RESEND_API_KEY || '' }}
-          EMAIL_FROM: ${{ inputs.canal == 'email' && secrets.EMAIL_FROM || '' }}
           TELEGRAM_BOT_TOKEN: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
           TELEGRAM_BOT_NAME: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_NAME || '' }}
-          WA_ACCESS_TOKEN: ${{ inputs.canal == 'whatsapp' && secrets.WA_ACCESS_TOKEN || '' }}
-          WA_PHONE_ID: ${{ inputs.canal == 'whatsapp' && secrets.WA_PHONE_ID || '' }}
-          WA_CONFIRM_TEMPLATE: ${{ inputs.canal == 'whatsapp' && secrets.WA_CONFIRM_TEMPLATE || '' }}
-          WA_ALERT_TEMPLATE: ${{ inputs.canal == 'whatsapp' && secrets.WA_ALERT_TEMPLATE || '' }}
-          WA_LANGUAGE: ${{ vars.WA_LANGUAGE || 'es' }}
         run: |
           import json, os, urllib.parse, urllib.request
           origin = 'https://aurabyte-radar-alertas.helenbasil-8530.chatgpt.site'
           channel = os.environ['CHANNEL']
-          fields = {'email':['RESEND_API_KEY','EMAIL_FROM'],'telegram':['TELEGRAM_BOT_NAME','TELEGRAM_BOT_TOKEN'],'whatsapp':['WA_ACCESS_TOKEN','WA_PHONE_ID','WA_CONFIRM_TEMPLATE','WA_ALERT_TEMPLATE','WA_LANGUAGE']}[channel]
+          fields = ['TELEGRAM_BOT_NAME','TELEGRAM_BOT_TOKEN']
           conf = {k:os.environ[k] for k in fields}
           for k,v in conf.items():
               if not v: raise SystemExit('Falta configurar ' + k)
