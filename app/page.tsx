@@ -1,13 +1,12 @@
 "use client";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-type Channel = "email" | "whatsapp" | "telegram";
 type Severity = "critical" | "high" | "medium" | "low" | "unknown";
 type Moment = string | number;
 type SourceLink = { name: string; url: string };
 type Advisory = { id: string; title: string; summary: string; severity: Severity; kev: boolean; sources: SourceLink[]; updated: Moment };
 type FeedSource = { name: string; lastSuccess: Moment | null; error?: string | boolean | null };
-type Radar = { items: Advisory[]; sources: FeedSource[]; channels: Record<Channel, boolean>; waitlist: boolean; now: Moment };
+type Radar = { items: Advisory[]; sources: FeedSource[]; channels: {telegram:boolean}; now: Moment };
 type ResponseNote = { message: string; url?: string; error?: boolean };
 type Manage = { action: "confirm" | "stop"; token: string };
 type Glyph = "bell" | "signal" | "search" | "layers" | "chat" | "plane" | "mail" | "clip" | "close" | "refresh" | "filter" | "lock" | "link" | "chevron" | "menu" | "crosshair";
@@ -34,15 +33,12 @@ function Icon({name,size=19}:{name:Glyph;size?:number}) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-const channelNames: Record<Channel,string> = { whatsapp:"WhatsApp", telegram:"Telegram", email:"Correo" };
-const channelIcons: Record<Channel,Glyph> = { whatsapp:"chat", telegram:"plane", email:"mail" };
 const severities: Record<Severity,string> = {critical:"Crítica",high:"Alta",medium:"Media",low:"Baja",unknown:"Sin calificar"};
 const official = [
   {name:"CISA KEV", code:"KEV", kind:"Explotación confirmada", href:"https://www.cisa.gov/known-exploited-vulnerabilities-catalog", match:"cisa"},
   {name:"NIST NVD", code:"NVD", kind:"Base de datos de CVE", href:"https://nvd.nist.gov/", match:"nvd"},
   {name:"GitHub Advisory Database", code:"GH", kind:"Avisos de paquetes de software", href:"https://github.com/advisories", match:"github"},
 ];
-const channels: Channel[] = ["whatsapp","telegram","email"];
 const dateFmt = new Intl.DateTimeFormat("es-CO",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"America/Bogota"});
 function fecha(value: Moment | null | undefined) {
   if (!value) return "Pendiente";
@@ -60,40 +56,31 @@ const apiPath=(path:string)=>typeof window!=="undefined" && window.location.host
 const logoPath=()=>typeof window!=="undefined" && window.location.hostname==="josedavidosorio2005.github.io" ? "/aurabyte-alertas/favicon.svg" : "/favicon.svg";
 function Brand() {return <a className="brand" href="#inicio" aria-label="Aurabyte Radar, inicio"><img src={logoPath()} width="35" height="35" alt=""/><span>Aurabyte <b>Radar</b></span></a>;}
 
-function Signup({available,loaded,waitlist}:{available:Radar["channels"] | undefined; loaded:boolean; waitlist:boolean}) {
-  const [channel,setChannel]=useState<Channel>("whatsapp");
-  const [destination,setDestination]=useState("");
+function Signup({enabled,loaded}:{enabled:boolean; loaded:boolean}) {
   const [frequency,setFrequency]=useState("instant");
   const [consent,setConsent]=useState(false);
   const [sending,setSending]=useState(false);
   const [note,setNote]=useState<ResponseNote|null>(null);
-  const live=!!available?.[channel];
-  const waiting=loaded && !live && waitlist && channel!=="telegram";
-  const enabled=live || waiting;
-  function select(ch:Channel){setChannel(ch);setDestination("");setConsent(false);setNote(null);}
   async function submit(e:FormEvent) {
     e.preventDefault(); if(!enabled || !consent || sending) return;
     setSending(true);setNote(null);
     try {
-      const r=await fetch(apiPath("/api/subscribe"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({channel,destination:destination.trim(),frequency,consent})});
+      const r=await fetch(apiPath("/api/subscribe"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({channel:"telegram",frequency,consent})});
       const data=await r.json() as Partial<ResponseNote>;
-      const url=data.url && safeLink(data.url,["t.me","wa.me","api.whatsapp.com"]);
+      const url=data.url && safeLink(data.url,["t.me"]);
       setNote({message:String(data.message || (r.ok?"Solicitud recibida.":"No se pudo registrar la solicitud.")),url:r.ok?url:undefined,error:!r.ok});
-      if (r.ok) {setDestination("");setConsent(false);}
+      if (r.ok) setConsent(false);
     }catch{setNote({message:"No se pudo conectar. Vuelve a intentarlo.",error:true});}
     finally{setSending(false);}
   }
   return <section className="panel subscribe" id="suscripcion" aria-labelledby="sub-title">
-    <div className="card-heading"><span className="icon-box violet"><Icon name="bell"/></span><h2 id="sub-title">Recibir alertas</h2></div>
-    <p className="intro">Elige un canal y la frecuencia que prefieres.</p>
+    <div className="card-heading"><span className="icon-box violet"><Icon name="bell"/></span><h2 id="sub-title">Alertas por Telegram</h2></div>
+    <p className="intro">Elige la frecuencia y confirma tu suscripción en el chat del bot.</p>
     <form onSubmit={submit}>
-      <fieldset disabled={sending}><legend>Canal de envío</legend><div className="channel-options">{channels.map(ch=><button type="button" key={ch} onClick={()=>select(ch)} aria-pressed={channel===ch} className={channel===ch?"channel active":"channel"}><Icon name={channelIcons[ch]}/>{channelNames[ch]}</button>)}</div></fieldset>
-      {waiting && <p className="waiting-note">Al activar {channelNames[channel]}, te enviaremos un enlace para confirmar. Eliminamos las solicitudes pendientes después de 30 días.</p>}
-      {channel!=="telegram"?<label className="form-field">{channel==="email"?"Correo electrónico":"Número de WhatsApp"}<input disabled={!enabled || sending} value={destination} onChange={e=>setDestination(e.target.value)} type={channel==="email"?"email":"tel"} autoComplete={channel==="email"?"email":"tel"} placeholder={channel==="email"?"nombre@empresa.com":"+57 300 123 4567"} maxLength={channel==="email"?254:30} required/></label>:<p className="hint">La suscripción se confirma desde el chat privado del bot de Telegram.</p>}
       <label className="form-field">Frecuencia<div className="select-wrap"><select value={frequency} disabled={sending} onChange={e=>setFrequency(e.target.value)}><option value="instant">Al detectar novedades</option><option value="daily">Resumen diario</option></select><Icon name="chevron" size={16}/></div></label>
-      <label className="check consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={!enabled || sending}/><span>{waiting ? "Acepto que me contacten para confirmar mi suscripción" : "Acepto recibir alertas de seguridad"} por {channelNames[channel]}.</span></label>
-      <button className="btn primary submit" disabled={!enabled || !consent || sending}>{sending?"Enviando…":waiting?"Avisarme cuando se active":"Solicitar suscripción"}</button>
-      {(!enabled || note) && <div className={'form-note'+(note?.error?' error':'')} role="status">{note?.message || (loaded?"Este canal está pendiente de activación.":"Consultando disponibilidad del canal…")}{note?.url && <a className="follow" href={note.url} target="_blank" rel="noopener noreferrer">Abrir {channelNames[channel]} <Icon name="link" size={15}/></a>}</div>}
+      <label className="check consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={!enabled || sending}/><span>Acepto recibir alertas de seguridad por Telegram.</span></label>
+      <button className="btn primary submit" disabled={!enabled || !consent || sending}>{sending?"Enviando…":"Solicitar suscripción"}</button>
+      {(!enabled || note) && <div className={'form-note'+(note?.error?' error':'')} role="status">{note?.message || (loaded?"Este canal está pendiente de activación.":"Consultando disponibilidad del canal…")}{note?.url && <a className="follow" href={note.url} target="_blank" rel="noopener noreferrer">Abrir Telegram <Icon name="link" size={15}/></a>}</div>}
     </form>
     <p className="privacy"><Icon name="lock" size={15}/><span>Usamos tus datos de contacto para gestionar la suscripción y sus avisos. Puedes darte de baja desde los mensajes.</span></p>
   </section>;
@@ -147,7 +134,7 @@ export default function Home() {
           {filtered.length>limit && <button className="more btn light" onClick={()=>setLimit(limit+10)}>Ver más avisos</button>}
           {latest && <p className="last">Última sincronización registrada: {fecha(latest)} · Hora de Colombia</p>}
         </section>
-        <aside><Signup available={data?.channels} loaded={!!data || fail} waitlist={!!data?.waitlist}/><section id="fuentes" className="panel sources"><div className="card-heading"><span className="icon-box mint"><Icon name="layers"/></span><h2>Fuentes oficiales</h2></div><div className="source-list">{official.map(s=>{const state=data?.sources.find(f=>sourceKey(f.name).includes(s.match) || (s.match==="github" && /ghsa|ghad/.test(sourceKey(f.name))) || (s.match==="cisa" && sourceKey(f.name)==="kev"));return <div className="source-row" key={s.code}><span className="source-code">{s.code}</span><div><a href={s.href} rel="noopener noreferrer" target="_blank">{s.name}<Icon name="link" size={13}/></a><p>{s.kind}</p>{data && <small>{state?.error?"Reintento pendiente":state?.lastSuccess?fecha(state.lastSuccess):"Pendiente de sincronización"}</small>}</div></div>;})}</div><p className="attribution">Este producto utiliza datos de la API de NVD. NVD no lo avala ni lo certifica.</p></section></aside>
+        <aside><Signup enabled={!!data?.channels.telegram} loaded={!!data || fail}/><section id="fuentes" className="panel sources"><div className="card-heading"><span className="icon-box mint"><Icon name="layers"/></span><h2>Fuentes oficiales</h2></div><div className="source-list">{official.map(s=>{const state=data?.sources.find(f=>sourceKey(f.name).includes(s.match) || (s.match==="github" && /ghsa|ghad/.test(sourceKey(f.name))) || (s.match==="cisa" && sourceKey(f.name)==="kev"));return <div className="source-row" key={s.code}><span className="source-code">{s.code}</span><div><a href={s.href} rel="noopener noreferrer" target="_blank">{s.name}<Icon name="link" size={13}/></a><p>{s.kind}</p>{data && <small>{state?.error?"Reintento pendiente":state?.lastSuccess?fecha(state.lastSuccess):"Pendiente de sincronización"}</small>}</div></div>;})}</div><p className="attribution">Este producto utiliza datos de la API de NVD. NVD no lo avala ni lo certifica.</p></section></aside>
       </div>
     </main>
     <footer><div className="wrap foot"><Brand/><a className="rss" href={apiPath("/api/feed.xml")}><Icon name="clip" size={16}/>Suscribirse por RSS</a></div></footer>
