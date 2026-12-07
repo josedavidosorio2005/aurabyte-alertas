@@ -86,8 +86,16 @@ function notice(item) {
     source?.url || site].filter(Boolean).join('\n');
 }
 
+const menu = [
+  ['estado','Ver mi suscripción y mis avisos pendientes'],
+  ['prueba','Comprobar que llegan los mensajes'],
+  ['inmediatas','Recibir alertas al detectar novedades'],
+  ['diario','Recibir el resumen diario'],
+  ['stop','Cancelar mi suscripción']
+].map(([command, description]) => ({command, description}));
+
 export async function cycle(state, items, updates, send, now = new Date()) {
-  const report = { tests: 0, subscriptions: 0, alerts: 0, cancellations: 0 };
+  const report = { statusReplies: 0, tests: 0, subscriptions: 0, alerts: 0, cancellations: 0 };
   const local = new Date(now.getTime() - 5 * 3600000).toISOString();
   state.notices ??= {};
   state.replies ??= {};
@@ -113,7 +121,9 @@ export async function cycle(state, items, updates, send, now = new Date()) {
     const m = update.message;
     if (m?.chat?.type === 'private' && m.from?.id === m.chat.id) {
       const chat = String(m.chat.id);
-      const command = String(m.text || '').trim().toLowerCase();
+      const input = String(m.text || '').trim().toLowerCase();
+      let command = input.replace(/^\/([a-z]+)@aurabytealertasbot(?=\s|$)/, '/$1').replace(/\s+/g,' ');
+      if (command === 'estado') command = '/estado';
       let reply;
       if (['/prueba','/start prueba'].includes(command)) {
         reply = 'Prueba de AuraByte recibida. El bot puede enviarte mensajes en este chat.';
@@ -138,6 +148,7 @@ export async function cycle(state, items, updates, send, now = new Date()) {
       } else if (['/start','/help','/ayuda'].includes(command)) {
         reply = 'AuraByte Radar. Elige /inmediatas o /diario para suscribirte. Consulta /estado, comprueba la entrega con /prueba o usa /stop para darte de baja.';
       }
+      if (!reply && input) reply = 'No reconozco ese mensaje. Toca Menú y elige /estado para consultar tu suscripción o /prueba para comprobar la entrega.';
       if (reply) {
         (state.replies[chat] ??= []).push(reply);
       }
@@ -155,6 +166,7 @@ export async function cycle(state, items, updates, send, now = new Date()) {
       if (delivered === null) break;
       if (!delivered) { delete state.subscribers[chat]; replies.length = 0; break; }
       replies.shift();
+      if (reply.startsWith('Tu suscripción está activa.') || reply.startsWith('Todavía no estás suscrito.')) report.statusReplies++;
       if (reply.startsWith('Prueba')) report.tests++;
       else if (reply.startsWith('Suscripción')) report.subscriptions++;
       else if (reply.includes('cancelada')) report.cancellations++;
@@ -216,6 +228,13 @@ async function main() {
   if ((await telegram('getMe')).username.toLowerCase() !== expected) throw Error('Bot inesperado.');
   if ((await telegram('getWebhookInfo')).url) throw Error('El bot tiene un webhook activo.');
   const state = existsSync(stateFile) ? decode(readFileSync(stateFile), token) : initialState();
+  if (state.commandMenuVersion !== 1) {
+    try {
+      await telegram('setMyCommands', {commands:menu, scope:{type:'all_private_chats'}});
+      state.commandMenuVersion = 1;
+      console.log('Menú de comandos registrado en Telegram.');
+    } catch { console.warn('::warning::El registro del menú se reintentará en otro ciclo.'); }
+  }
   let items;
   try {
     const res = await fetch(feed, { signal:AbortSignal.timeout(20000) });
@@ -235,6 +254,7 @@ async function main() {
     return !!result?.message_id;
   });
   writeFileSync(stateFile, encode(state, token), { mode:0o600 });
+  console.log('Respuestas de estado aceptadas:', report.statusReplies);
   console.log('Bot conectado. Avisos consultados:', items?.length ?? 0);
   console.log('Mensajes de prueba entregados:', report.tests, '| Altas confirmadas:', report.subscriptions, '| Alertas entregadas:', report.alerts);
   if (report.deferred) console.warn('::warning::Hay mensajes pendientes de reintento.');

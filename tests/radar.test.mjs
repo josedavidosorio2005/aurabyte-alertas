@@ -128,3 +128,13 @@ test('El historial retoma la página tras un fallo y recupera un aviso ausente d
  const next=await recoveredNotices(state,[],{},start+970000,read);
  assert.deepEqual(next.items,[]);
 });
+
+test('Estado responde con o sin barra, con mención, y orienta al escribir un comando desconocido', async()=>{
+ const {cycle}=await import('../scripts/telegram-alertas.mjs');
+ const state={offset:0,seen:{},subscribers:{'7':{frequency:'instant',pending:[]}},initialized:true};
+ const updates=['/estado','estado','/Estado@AuraByteAlertasBot','/estdo'].map((text,i)=>({update_id:i+1,message:{chat:{id:7,type:'private'},from:{id:7},text}}));
+ const replies=[];
+ const result=await cycle(state,[],updates,async(chat,text)=>{replies.push(text);return true});
+ assert.equal(result.statusReplies,3);assert.match(replies[0],/al detectar novedades/);
+ assert.match(replies[3],/No reconozco/);
+});
