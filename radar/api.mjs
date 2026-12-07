@@ -1,7 +1,7 @@
 import {withProviders,configure} from './provider-config.mjs';
 import {githubJob} from './github-job.mjs';
 import {feeds, refresh, readRadar, githubPlan} from './feeds.mjs';
-import {channels, subscribe, manage, dispatch, telegramUpdates, inviteWaiting, PublicError} from './channels.mjs';
+import {channels, subscribe, manage, dispatch, telegramUpdates, PublicError} from './channels.mjs';
 import snapshot from './snapshot.json' with {type:'json'};
 
 const response=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
@@ -9,7 +9,7 @@ const xml=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 export async function tick(env,ghPage){
   await Promise.all(feeds.map(s=>refresh(env,s,ghPage)));
   await env.DB.batch([env.DB.prepare('DELETE FROM people WHERE active<=0 AND expires<=?').bind(Date.now()),env.DB.prepare('DELETE FROM limits WHERE expires<=?').bind(Date.now())]);
-  await Promise.all([telegramUpdates(env),inviteWaiting(env),dispatch(env)]);
+  await Promise.all([telegramUpdates(env),dispatch(env)]);
   return (await readRadar(env.DB)).sources;
 }
 async function authorizedJob(request,env){
@@ -25,7 +25,7 @@ async function read(env){
     data.items=snapshot.items;
     data.sources=data.sources.map(s=>({...s,lastSuccess:s.lastSuccess || snapshot.sources.find(f=>f.name===s.name)?.lastSuccess || null}));
   }
-  return {...data,channels:channels(env),waitlist:!!env.RADAR_KEY,now:new Date().toISOString()};
+  return {...data,channels:channels(env),waitlist:false,now:new Date().toISOString()};
 }
 const pagesOrigin='https://josedavidosorio2005.github.io';
 const forms=new Set(['/api/subscribe','/api/manage']);
