@@ -15,20 +15,17 @@ La base D1 conserva las revisiones de los avisos y el avance por fuente. Al abri
 
 ## Suscripciones
 
-Una persona elige el canal y la frecuencia. Para WhatsApp indica su número internacional y para correo indica su dirección. Si el proveedor está pendiente, la persona puede autorizar una invitación cuando se habilite. La solicitud vence a los 30 días. El enlace de confirmación enviado al destino vence en 24 horas. Telegram utiliza un enlace al bot y el usuario debe pulsar Iniciar. El modo inmediato agrupa los cambios de cada ciclo y el diario agrupa las novedades desde la entrega anterior, a partir de las 08:00 de Bogotá. Cada envío contiene un enlace de baja y el bot también acepta /stop.
+Las suscripciones se confirman en el chat privado del bot de Telegram. El modo inmediato agrupa los cambios de cada ciclo y el diario agrupa las novedades desde la entrega anterior, a partir de las 08:00 de Bogotá. Cada envío contiene un enlace de baja y el bot también acepta /stop.
 
 Los contactos se cifran con AES-GCM y se deduplican mediante HMAC. El navegador no tiene acceso a los secretos ni al directorio de personas. Las variables se configuran en el servidor. Conserva una copia segura de RADAR_KEY antes de migrar de alojamiento, ya que cambiarla requiere migrar los contactos cifrados y los enlaces vigentes.
 
 | Configuración | Variables |
 | --- | --- |
 | Web y almacenamiento | DB (D1), PUBLIC_ORIGIN (origen HTTPS), RADAR_KEY (32 bytes aleatorios en base64) |
-| Correo | RESEND_API_KEY y EMAIL_FROM (remitente con dominio verificado en Resend) |
 | Telegram | TELEGRAM_BOT_TOKEN y TELEGRAM_BOT_NAME (sin @). Usa un bot dedicado sin webhook, porque el servicio recibe los comandos con getUpdates. |
-| WhatsApp Cloud API | WA_ACCESS_TOKEN, WA_PHONE_ID, WA_CONFIRM_TEMPLATE y WA_ALERT_TEMPLATE. Opcionales WA_LANGUAGE (es) y WA_GRAPH_VERSION (v27.0). |
 | Consultas con cuota propia | NVD_API_KEY y GITHUB_READ_TOKEN, opcionales |
 | Actualización programada | RADAR_JOB_KEY, secreto usado para firmar las peticiones de mantenimiento |
 
-Para WhatsApp, configura dos plantillas aprobadas del mismo idioma. La primera tendrá un parámetro de texto para el enlace de confirmación. La segunda tendrá dos parámetros de texto, el resumen y el enlace de baja. Ejemplo para confirmación: «Solicitaste avisos de seguridad de Aurabyte. Para confirmar tu suscripción abre {{1}}. Este enlace vence en 24 horas.» Ejemplo de alerta: «Actualización de Aurabyte Radar. {{1}}. Puedes cancelar tu suscripción en {{2}}. Gracias.»
 
 ## Actualización desatendida
 
@@ -42,4 +39,4 @@ En despliegues propios puede usarse un valor aleatorio independiente para RADAR_
 
 En Settings → Pages → Build and deployment, selecciona GitHub Actions. Cada cambio en main ejecuta pruebas, compila la interfaz y publica GitHub Pages. La web pública usa el servidor de Aurabyte Radar para los contactos, las confirmaciones y los envíos. Las versiones del servidor se despliegan en el alojamiento del Worker.
 
-Para activar un canal, guarda las variables de su fila en Settings → Secrets and variables → Actions como Repository secrets. Usa solo la dirección en EMAIL_FROM. En Actions → Conectar un canal de alertas → Run workflow selecciona el canal. El flujo autentica al repositorio mediante OIDC y el servidor guarda los valores cifrados. En WhatsApp puedes definir WA_LANGUAGE como variable del repositorio si tus plantillas usan otro idioma. El indicador de canal refleja que hay configuración. Confirma la recepción en una cuenta propia antes de anunciar el servicio.
+Para activar Telegram, guarda TELEGRAM_BOT_TOKEN y TELEGRAM_BOT_NAME como secretos del repositorio. Ejecuta «Conectar un canal de alertas» desde Actions. Confirma la entrega desde una suscripción de prueba.
