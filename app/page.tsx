@@ -1,5 +1,5 @@
 "use client";
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Severity = "critical" | "high" | "medium" | "low" | "unknown";
 type Moment = string | number;
@@ -56,33 +56,14 @@ const apiPath=(path:string)=>typeof window!=="undefined" && window.location.host
 const logoPath=()=>typeof window!=="undefined" && window.location.hostname==="josedavidosorio2005.github.io" ? "/aurabyte-alertas/favicon.svg" : "/favicon.svg";
 function Brand() {return <a className="brand" href="#inicio" aria-label="Aurabyte Radar, inicio"><img src={logoPath()} width="35" height="35" alt=""/><span>Aurabyte <b>Radar</b></span></a>;}
 
-function Signup({enabled,loaded}:{enabled:boolean; loaded:boolean}) {
+function Signup() {
   const [frequency,setFrequency]=useState("instant");
-  const [consent,setConsent]=useState(false);
-  const [sending,setSending]=useState(false);
-  const [note,setNote]=useState<ResponseNote|null>(null);
-  async function submit(e:FormEvent) {
-    e.preventDefault(); if(!enabled || !consent || sending) return;
-    setSending(true);setNote(null);
-    try {
-      const r=await fetch(apiPath("/api/subscribe"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({channel:"telegram",frequency,consent})});
-      const data=await r.json() as Partial<ResponseNote>;
-      const url=data.url && safeLink(data.url,["t.me"]);
-      setNote({message:String(data.message || (r.ok?"Solicitud recibida.":"No se pudo registrar la solicitud.")),url:r.ok?url:undefined,error:!r.ok});
-      if (r.ok) setConsent(false);
-    }catch{setNote({message:"No se pudo conectar. Vuelve a intentarlo.",error:true});}
-    finally{setSending(false);}
-  }
   return <section className="panel subscribe" id="suscripcion" aria-labelledby="sub-title">
-    <div className="card-heading"><span className="icon-box violet"><Icon name="bell"/></span><h2 id="sub-title">Alertas por Telegram</h2></div>
-    <p className="intro">Elige la frecuencia y confirma tu suscripción en el chat del bot.</p>
-    <form onSubmit={submit}>
-      <label className="form-field">Frecuencia<div className="select-wrap"><select value={frequency} disabled={sending} onChange={e=>setFrequency(e.target.value)}><option value="instant">Al detectar novedades</option><option value="daily">Resumen diario</option></select><Icon name="chevron" size={16}/></div></label>
-      <label className="check consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={!enabled || sending}/><span>Acepto recibir alertas de seguridad por Telegram.</span></label>
-      <button className="btn primary submit" disabled={!enabled || !consent || sending}>{sending?"Enviando…":"Solicitar suscripción"}</button>
-      {(!enabled || note) && <div className={'form-note'+(note?.error?' error':'')} role="status">{note?.message || (loaded?"Este canal está pendiente de activación.":"Consultando disponibilidad del canal…")}{note?.url && <a className="follow" href={note.url} target="_blank" rel="noopener noreferrer">Abrir Telegram <Icon name="link" size={15}/></a>}</div>}
-    </form>
-    <p className="privacy"><Icon name="lock" size={15}/><span>Usamos tus datos de contacto para gestionar la suscripción y sus avisos. Puedes darte de baja desde los mensajes.</span></p>
+    <div className="card-heading"><span className="icon-box violet"><Icon name="plane"/></span><h2 id="sub-title">Alertas por Telegram</h2></div>
+    <p className="intro">Elige la frecuencia. En el chat de @AuraByteAlertasBot, pulsa Iniciar para confirmar tu suscripción.</p>
+    <label className="form-field">Frecuencia<div className="select-wrap"><select value={frequency} onChange={e=>setFrequency(e.target.value)}><option value="instant">Al detectar novedades</option><option value="daily">Resumen diario</option></select><Icon name="chevron" size={16}/></div></label>
+    <a className="btn primary submit" href={'https://t.me/AuraByteAlertasBot?start='+frequency} target="_blank" rel="noopener noreferrer">Suscribirme en Telegram</a>
+    <p className="privacy"><Icon name="lock" size={15}/><span>Puedes darte de baja en el chat con /stop.</span></p>
   </section>;
 }
 
@@ -134,7 +115,7 @@ export default function Home() {
           {filtered.length>limit && <button className="more btn light" onClick={()=>setLimit(limit+10)}>Ver más avisos</button>}
           {latest && <p className="last">Última sincronización registrada: {fecha(latest)} · Hora de Colombia</p>}
         </section>
-        <aside><Signup enabled={!!data?.channels.telegram} loaded={!!data || fail}/><section id="fuentes" className="panel sources"><div className="card-heading"><span className="icon-box mint"><Icon name="layers"/></span><h2>Fuentes oficiales</h2></div><div className="source-list">{official.map(s=>{const state=data?.sources.find(f=>sourceKey(f.name).includes(s.match) || (s.match==="github" && /ghsa|ghad/.test(sourceKey(f.name))) || (s.match==="cisa" && sourceKey(f.name)==="kev"));return <div className="source-row" key={s.code}><span className="source-code">{s.code}</span><div><a href={s.href} rel="noopener noreferrer" target="_blank">{s.name}<Icon name="link" size={13}/></a><p>{s.kind}</p>{data && <small>{state?.error?"Reintento pendiente":state?.lastSuccess?fecha(state.lastSuccess):"Pendiente de sincronización"}</small>}</div></div>;})}</div><p className="attribution">Este producto utiliza datos de la API de NVD. NVD no lo avala ni lo certifica.</p></section></aside>
+        <aside><Signup/><section id="fuentes" className="panel sources"><div className="card-heading"><span className="icon-box mint"><Icon name="layers"/></span><h2>Fuentes oficiales</h2></div><div className="source-list">{official.map(s=>{const state=data?.sources.find(f=>sourceKey(f.name).includes(s.match) || (s.match==="github" && /ghsa|ghad/.test(sourceKey(f.name))) || (s.match==="cisa" && sourceKey(f.name)==="kev"));return <div className="source-row" key={s.code}><span className="source-code">{s.code}</span><div><a href={s.href} rel="noopener noreferrer" target="_blank">{s.name}<Icon name="link" size={13}/></a><p>{s.kind}</p>{data && <small>{state?.error?"Reintento pendiente":state?.lastSuccess?fecha(state.lastSuccess):"Pendiente de sincronización"}</small>}</div></div>;})}</div><p className="attribution">Este producto utiliza datos de la API de NVD. NVD no lo avala ni lo certifica.</p></section></aside>
       </div>
     </main>
     <footer><div className="wrap foot"><Brand/><a className="rss" href={apiPath("/api/feed.xml")}><Icon name="clip" size={16}/>Suscribirse por RSS</a></div></footer>

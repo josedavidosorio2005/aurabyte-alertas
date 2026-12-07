@@ -1,63 +1,51 @@
-name: Conectar un canal de alertas
+name: Alertas de Telegram
 on:
   workflow_dispatch:
-    inputs:
-      canal:
-        description: Canal con secretos configurados
-        type: choice
-        required: true
-        options: [telegram]
+  schedule:
+    - cron: '3-59/5 * * * *'
+  push:
+    branches: [main]
+    paths: ['scripts/telegram-alertas.mjs', '.github/workflows/canales.yml']
 permissions:
-  id-token: write
+  contents: read
+  actions: write
+concurrency:
+  group: aurabyte-telegram
+  cancel-in-progress: false
 jobs:
-  conectar:
-    if: github.ref == 'refs/heads/main'
+  telegram:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 8
     steps:
-      - name: Configurar el proveedor en el servidor de Aurabyte
-        shell: python
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Localizar el último estado cifrado
+        id: previous
         env:
-          CHANNEL: ${{ inputs.canal }}
-          TELEGRAM_BOT_TOKEN: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_TOKEN || '' }}
-          TELEGRAM_BOT_NAME: ${{ inputs.canal == 'telegram' && secrets.TELEGRAM_BOT_NAME || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          import json, os, urllib.parse, urllib.request
-          origin = 'https://aurabyte-radar-alertas.helenbasil-8530.chatgpt.site'
-          channel = os.environ['CHANNEL']
-          fields = ['TELEGRAM_BOT_NAME','TELEGRAM_BOT_TOKEN']
-          conf = {k:os.environ[k] for k in fields}
-          for k,v in conf.items():
-              if not v: raise SystemExit('Falta configurar ' + k)
-          class NoRedirect(urllib.request.HTTPRedirectHandler):
-              def redirect_request(self,*args): return None
-          client = urllib.request.build_opener(NoRedirect())
-          client.addheaders = [('User-Agent', 'Aurabyte-Radar')]
-          token=conf['TELEGRAM_BOT_TOKEN'].strip()
-          try:
-              with client.open('https://api.telegram.org/bot'+token+'/getMe',timeout=15) as r:
-                  bot=json.load(r)['result']['username']
-          except Exception:
-              raise SystemExit('Telegram no pudo validar TELEGRAM_BOT_TOKEN.')
-          if bot.lower()!=conf['TELEGRAM_BOT_NAME'].strip().lstrip('@').lower():
-              raise SystemExit('El token y el nombre corresponden a bots distintos.')
-          print('Telegram confirmó la identidad de @'+bot,flush=True)
-          if bot.lower()!='aurabytealertasbot': raise SystemExit('El bot configurado no es AuraByteAlertasBot.')
-          with client.open('https://api.telegram.org/bot'+token+'/getWebhookInfo',timeout=15) as r:
-              if json.load(r)['result']['url']: raise SystemExit('El bot ya tiene un webhook activo.')
-          print('Bot de AuraByte verificado y disponible para consultar mensajes.',flush=True)
-          conf['TELEGRAM_BOT_TOKEN']=token
-          conf['TELEGRAM_BOT_NAME']=bot
-          base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
-          url = base + ('&' if '?' in base else '?') + urllib.parse.urlencode({'audience': origin})
-          req = urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
-          with client.open(req,timeout=20) as r: jwt = json.load(r)['value']
-          conf['channel']=channel
-          req = urllib.request.Request(origin+'/api/configure',data=json.dumps(conf).encode(),headers={'Authorization':'Bearer '+jwt,'Content-Type':'application/json'})
-          try:
-              with client.open(req,timeout=30) as r: print(json.load(r)['message'])
-          except urllib.error.HTTPError as err:
-              body=err.read(2048)
-              reason=next((msg for msg in ['Acceso denegado','Revisa los secretos del canal','Almacenamiento no disponible','Bad Request','Cloudflare'] if msg.encode() in body),'respuesta del alojamiento')
-              print('Respuesta del servidor:',err.headers.get('content-type'),flush=True)
-              raise SystemExit(f'Activación rechazada: HTTP {err.code}, {reason}.')
+          set -euo pipefail
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=telegram-state-v1&per_page=5" --jq '[.artifacts[] | select(.expired == false)] | max_by(.id) | .id // empty')
+          echo "id=$previous" >> "$GITHUB_OUTPUT"
+          if [[ -n "$previous" ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$previous/zip" > "$RUNNER_TEMP/state.zip"
+            unzip -p "$RUNNER_TEMP/state.zip" telegram-state.bin > telegram-state.bin
+          fi
+      - name: Procesar comandos y entregar alertas
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_BOT_NAME: ${{ secrets.TELEGRAM_BOT_NAME }}
+        run: node scripts/telegram-alertas.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-state-v1
+          path: telegram-state.bin
+          if-no-files-found: error
+          retention-days: 90
+      - name: Retirar la copia anterior tras guardar la nueva
+        if: steps.previous.outputs.id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.previous.outputs.id }}
+        run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$PREVIOUS"

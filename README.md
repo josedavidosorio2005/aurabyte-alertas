@@ -15,17 +15,9 @@ La base D1 conserva las revisiones de los avisos y el avance por fuente. Al abri
 
 ## Suscripciones
 
-Las suscripciones se confirman en el chat privado del bot de Telegram. El modo inmediato agrupa los cambios de cada ciclo y el diario agrupa las novedades desde la entrega anterior, a partir de las 08:00 de Bogotá. Cada envío contiene un enlace de baja y el bot también acepta /stop.
+GitHub Pages abre el chat de @AuraByteAlertasBot con la frecuencia elegida. Al pulsar Iniciar, Telegram envía el alta al bot. Desde el chat se puede usar /inmediatas, /diario, /prueba o /stop. El resumen diario se entrega cuando hay novedades a partir de las 08:00 de Bogotá.
 
-Los contactos se cifran con AES-GCM y se deduplican mediante HMAC. El navegador no tiene acceso a los secretos ni al directorio de personas. Las variables se configuran en el servidor. Conserva una copia segura de RADAR_KEY antes de migrar de alojamiento, ya que cambiarla requiere migrar los contactos cifrados y los enlaces vigentes.
-
-| Configuración | Variables |
-| --- | --- |
-| Web y almacenamiento | DB (D1), PUBLIC_ORIGIN (origen HTTPS), RADAR_KEY (32 bytes aleatorios en base64) |
-| Telegram | TELEGRAM_BOT_TOKEN y TELEGRAM_BOT_NAME (sin @). Usa un bot dedicado sin webhook, porque el servicio recibe los comandos con getUpdates. |
-| Consultas con cuota propia | NVD_API_KEY y GITHUB_READ_TOKEN, opcionales |
-| Actualización programada | RADAR_JOB_KEY, secreto usado para firmar las peticiones de mantenimiento |
-
+El flujo «Alertas de Telegram» en GitHub Actions consulta el radar y procesa los comandos aproximadamente cada cinco minutos, sujeto a la programación de GitHub. Usa los secretos TELEGRAM_BOT_TOKEN y TELEGRAM_BOT_NAME. Conserva los suscriptores y las novedades pendientes en un artefacto cifrado con AES-GCM, renovado tras cada ciclo. Para rotar el token, migra primero el estado cifrado con la clave anterior. Si el flujo permanece más de 90 días sin ejecutarse, el artefacto puede caducar y será necesario volver a suscribirse.
 
 ## Actualización desatendida
 
@@ -39,4 +31,4 @@ En despliegues propios puede usarse un valor aleatorio independiente para RADAR_
 
 En Settings → Pages → Build and deployment, selecciona GitHub Actions. Cada cambio en main ejecuta pruebas, compila la interfaz y publica GitHub Pages. La web pública usa el servidor de Aurabyte Radar para los contactos, las confirmaciones y los envíos. Las versiones del servidor se despliegan en el alojamiento del Worker.
 
-Para activar Telegram, guarda TELEGRAM_BOT_TOKEN y TELEGRAM_BOT_NAME como secretos del repositorio. Ejecuta «Conectar un canal de alertas» desde Actions. Confirma la entrega desde una suscripción de prueba.
+Para probar la entrega, abre https://t.me/AuraByteAlertasBot?start=prueba y pulsa Iniciar. El flujo «Alertas de Telegram» muestra cuántas pruebas aceptó Telegram sin exponer las conversaciones.

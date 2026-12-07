@@ -66,3 +66,21 @@ test('Pages accede al formulario sin permiso para ajustar los proveedores',async
  const bad=await handleApi(new Request('https://test.invalid/api/configure',{method:'POST',headers:{Origin:origin}}),env,{});
  assert.equal(bad.status,403);assert.equal(bad.headers.get('Access-Control-Allow-Origin'),null);
 });
+
+test('Telegram entrega la prueba, las novedades y el resumen diario, y respeta la baja',async()=>{
+ const {cycle,encode,decode}=await import('../scripts/telegram-alertas.mjs');
+ let state={offset:0,seen:{},subscribers:{},initialized:false};
+ const messages=[];
+ const send=async(chat,text)=>{messages.push({chat,text});return true};
+ const command=(id,chat,text)=>({update_id:id,message:{text,chat:{id:chat,type:'private'},from:{id:chat}}});
+ const one=[{id:'CVE-A',updated:'1'}],two=[...one,{id:'CVE-B',updated:'2'}];
+ const morning=new Date('2026-12-07T12:00:00Z'),afternoon=new Date('2026-12-07T14:00:00Z');
+ const first=await cycle(state,one,[command(1,1,'/start instant'),command(2,2,'/start daily'),command(3,3,'/prueba')],send,morning);
+ assert.equal(first.tests,1);assert.equal(first.subscriptions,2);assert.equal(first.alerts,0);
+ const encrypted=encode(state,'secret');assert.throws(()=>decode(encrypted,'wrong'));state=decode(encrypted,'secret');
+ assert.equal((await cycle(state,two,[],send,morning)).alerts,1);
+ assert.equal(messages.at(-1).chat,'1');assert.match(messages.at(-1).text,/CVE-B/);
+ assert.equal((await cycle(state,two,[],send,afternoon)).alerts,1);assert.equal(messages.at(-1).chat,'2');
+ assert.equal((await cycle(state,two,[command(4,1,'/stop')],send,afternoon)).cancellations,1);
+ assert.equal(state.subscribers['1'],undefined);assert.equal(state.offset,5);
+});
