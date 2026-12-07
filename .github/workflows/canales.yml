@@ -33,6 +33,7 @@ jobs:
             unzip -p "$RUNNER_TEMP/state.zip" telegram-state.bin > telegram-state.bin
           fi
       - name: Procesar comandos y entregar alertas
+        id: entrega
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_BOT_NAME: ${{ secrets.TELEGRAM_BOT_NAME }}
@@ -49,3 +50,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS: ${{ steps.previous.outputs.id }}
         run: gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$PREVIOUS"
+      - name: Indicar incidencias después de guardar los pendientes
+        if: steps.entrega.outputs.degraded == 'true'
+        run: |
+          echo "::error::Ciclo incompleto. Revisa el radar o Telegram. El próximo ciclo retomará los mensajes pendientes."
+          exit 1

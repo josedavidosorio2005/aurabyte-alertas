@@ -58,11 +58,23 @@ function Brand() {return <a className="brand" href="#inicio" aria-label="Aurabyt
 
 function Signup() {
   const [frequency,setFrequency]=useState("instant");
+  const [shared,setShared]=useState("");
+  const invitation="https://josedavidosorio2005.github.io/aurabyte-alertas/#suscripcion";
+  async function share() {
+    try {
+      if (navigator.share) await navigator.share({title:"Alertas de AuraByte",url:invitation});
+      else {await navigator.clipboard.writeText(invitation);setShared("Enlace copiado.");}
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name==="AbortError")) setShared(invitation);
+    }
+  }
   return <section className="panel subscribe" id="suscripcion" aria-labelledby="sub-title">
     <div className="card-heading"><span className="icon-box violet"><Icon name="plane"/></span><h2 id="sub-title">Alertas por Telegram</h2></div>
     <p className="intro">Elige la frecuencia. En el chat de @AuraByteAlertasBot, pulsa Iniciar para confirmar tu suscripción.</p>
     <label className="form-field">Frecuencia<div className="select-wrap"><select value={frequency} onChange={e=>setFrequency(e.target.value)}><option value="instant">Al detectar novedades</option><option value="daily">Resumen diario</option></select><Icon name="chevron" size={16}/></div></label>
     <a className="btn primary submit" href={'https://t.me/AuraByteAlertasBot?start='+frequency}>Suscribirme en Telegram</a>
+    <button type="button" className="btn light submit" onClick={share}>Compartir suscripción</button>
+    {shared && <p role="status">{shared}</p>}
     <details className="hint"><summary>¿El enlace se cierra en tu teléfono?</summary>
       <p>Abre la app de Telegram, toca la lupa y busca <strong>@AuraByteAlertasBot</strong>. Entra al chat, pulsa Iniciar y envía <code>{frequency === "daily" ? "/diario" : "/inmediatas"}</code> para suscribirte. Para probar la entrega, envía <code>/prueba</code>.</p>
     </details>
@@ -106,7 +118,7 @@ export default function Home() {
     <header className="top" id="inicio"><div className="wrap top-inner"><Brand/><nav className={menu?"nav open":"nav"} aria-label="Navegación principal"><a href="#alertas" onClick={()=>setMenu(false)}>Alertas</a><a href="#fuentes" onClick={()=>setMenu(false)}>Fuentes</a><a href="#suscripcion" onClick={()=>setMenu(false)}>Suscripción</a></nav><a className="head-cta" href="#suscripcion"><Icon name="bell" size={17}/>Recibir alertas</a><button className="menu-btn" type="button" aria-label={menu?"Cerrar menú":"Abrir menú"} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Icon name={menu?"close":"menu"}/></button></div></header>
     <main className="wrap main">
       {manage && <ManageForm request={manage} onClose={()=>setManage(null)}/>}
-      <section className="hero" aria-labelledby="page-title"><RadarGraphic/><div className="hero-content"><div className="hero-kicker"><span/> INTELIGENCIA DE VULNERABILIDADES</div><h1 id="page-title">Radar de<br/>seguridad<span>.</span></h1><p>Sigue las novedades de fuentes oficiales y consulta las opciones de suscripción para tu canal preferido.</p></div></section>
+      <section className="hero" aria-labelledby="page-title"><RadarGraphic/><div className="hero-content"><div className="hero-kicker"><span/> INTELIGENCIA DE VULNERABILIDADES</div><h1 id="page-title">Radar de<br/>seguridad<span>.</span></h1><p>Consulta los avisos de seguridad y recibe por Telegram su descripción y nivel de criticidad.</p></div></section>
       <div className="dashboard">
         <section className="feed" id="alertas" aria-labelledby="feed-title">
           <div className="section-line"><div><div className="section-kicker"><i/> Monitor de avisos</div><h2 id="feed-title">Últimas alertas</h2></div><button className="refresh" disabled={busy} onClick={sync} aria-label="Actualizar el panel"><Icon name="refresh" size={17}/><span>{busy?"Actualizando":"Actualizar"}</span></button></div>

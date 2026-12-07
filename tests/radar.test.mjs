@@ -84,3 +84,23 @@ test('Telegram entrega la prueba, las novedades y el resumen diario, y respeta l
  assert.equal((await cycle(state,two,[command(4,1,'/stop')],send,afternoon)).cancellations,1);
  assert.equal(state.subscribers['1'],undefined);assert.equal(state.offset,5);
 });
+
+test('Los avisos conservan producto, criticidad y descripción y sobreviven a fallos y lotes grandes',async()=>{
+ const {cycle,productsFromCve}=await import('../scripts/telegram-alertas.mjs');
+ assert.deepEqual(productsFromCve({containers:{cna:{affected:[{vendor:'Aurabyte',product:'Radar'},{product:'n/a'}]}}}),['Aurabyte Radar']);
+ const subscriber=()=>({frequency:'instant',pending:[],lastDay:''});
+ const state={offset:0,initialized:true,seen:{},subscribers:{uno:subscriber(),dos:subscriber()}};
+ const items=Array.from({length:31},(_,i)=>({id:'CVE-TEST-'+i,title:'Aviso de prueba',summary:'Descripción del efecto. '.repeat(12),products:['Producto de prueba'],severity:i?'high':'unknown',updated:'2026-12-07'}));
+ const first=[];
+ const report=await cycle(state,items,[],async(chat,text)=>{
+   if(chat==='uno') throw Error('temporal');
+   first.push(text);return true;
+ });
+ assert.equal(report.alerts,1);assert.equal(state.subscribers.uno.pending.length,31);
+ assert.ok(state.subscribers.dos.pending.length>0);
+ assert.match(first[0],/Criticidad: sin calificar/);assert.match(first[0],/Afecta a: Producto de prueba/);assert.match(first[0],/Descripción del efecto/);
+ const recovered=[];
+ while(state.subscribers.uno.pending.length || state.subscribers.dos.pending.length)
+  await cycle(state,[],[],async(chat,text)=>{if(chat==='uno') recovered.push(text);assert.ok(text.length<4096);return true});
+ assert.deepEqual(recovered.join('\n').match(/CVE-TEST-\d+/g),items.map(i=>i.id));
+});

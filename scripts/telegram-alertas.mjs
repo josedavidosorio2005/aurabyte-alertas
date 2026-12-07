@@ -1,5 +1,5 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash, createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const site = 'https://josedavidosorio2005.github.io/aurabyte-alertas/';
@@ -22,15 +22,87 @@ export function decode(blob, secret) {
   return JSON.parse(Buffer.concat([cipher.update(blob.subarray(28)), cipher.final()]));
 }
 
+const severityNames = {critical:'Crítica', high:'Alta', medium:'Media', low:'Baja'};
+function excerpt(value, limit) {
+  const text = String(value || '').replace(/\s+/g,' ').trim();
+  return text.length > limit ? text.slice(0,limit - 1).replace(/\s+\S*$/, '') + '…' : text;
+}
+export function productsFromCve(record) {
+  const affected = record?.containers?.cna?.affected || [];
+  const names = new Set();
+  for (const entry of affected) {
+    const product = entry.product || entry.packageName;
+    if (!product || /^(?:n\/?a|unknown|unspecified|none|\*)$/i.test(product)) continue;
+    const vendor = entry.vendor || '';
+    const prefix = vendor && !/^(?:n\/?a|unknown|unspecified|none|\*)$/i.test(vendor) &&
+      !product.toLowerCase().includes(vendor.toLowerCase()) ? vendor + ' ' : '';
+    names.add(excerpt(prefix + product,90));
+  }
+  return [...names];
+}
+
+async function addProducts(state, items, updates) {
+  state.products ??= {};
+  const latest = items || [];
+  const pending = new Set(Object.values(state.subscribers).flatMap(s => s.pending));
+  const test = updates.some(u=>/^(?:\/prueba|\/start prueba)$/i.test(u.message?.text?.trim() || ''));
+  const needed = latest.filter((item,index) => {
+    const prior = state.seen[item.id];
+    return pending.has(item.id) || (index===0 && test) ||
+      (state.initialized && Object.keys(state.subscribers).length && prior !== item.updated && prior?.split('/')[0] !== item.updated);
+  });
+  const lookup = needed.filter(i => /^CVE-\d{4}-\d{4,}$/.test(i.id) && state.products[i.id]?.updated !== i.updated).slice(0,60);
+  for (let start=0;start<lookup.length;start+=10) {
+    await Promise.all(lookup.slice(start,start+10).map(async item=>{
+      const [,year,number]=item.id.split('-');
+      const url='https://raw.githubusercontent.com/CVEProject/cvelistV5/main/cves/'+year+'/'+number.slice(0,-3)+'xxx/'+item.id+'.json';
+      try {
+        const res=await fetch(url,{signal:AbortSignal.timeout(3500)});
+        if (!res.ok) return;
+        const record=await res.json();
+        if (record.cveMetadata?.cveId===item.id && record.cveMetadata.state==='PUBLISHED')
+          state.products[item.id]={updated:item.updated,names:productsFromCve(record)};
+      } catch { /* El aviso original sigue disponible si falla el enriquecimiento. */ }
+    }));
+  }
+  const keep=new Set(latest.map(i=>i.id));
+  for (const id of Object.keys(state.products)) if (!keep.has(id) && !pending.has(id) && latest.length) delete state.products[id];
+  for (const item of latest) item.products=state.products[item.id]?.updated===item.updated ? state.products[item.id].names : [];
+}
+function notice(item) {
+  const summary = excerpt(item.summary || item.title, 320);
+  const linux = /^In the Linux kernel, the following vulnerability has been resolved:\s*/i;
+  const component = item.products?.length ? excerpt(item.products.join(', '), 170) : linux.test(summary) ? 'Kernel de Linux' : '';
+  const detail = summary.replace(linux, '');
+  const source = item.sources?.find(s => {
+    try {const url=new URL(s.url);return url.protocol==='https:' && ['www.cisa.gov','github.com','nvd.nist.gov'].includes(url.hostname) && s.url.length < 350} catch {return false}
+  });
+  return [item.id + ' · Criticidad: ' + (severityNames[item.severity] || 'sin calificar'),
+    component ? 'Afecta a: ' + component : 'Alcance según la fuente: ' + (excerpt(item.title,160) || 'sin especificar'),
+    detail && detail !== component && 'Descripción: ' + detail,
+    !detail && !component && 'La fuente aún no detalla el alcance.',
+    item.kev && 'CISA confirma explotación conocida.',
+    source?.url || site].filter(Boolean).join('\n');
+}
+
 export async function cycle(state, items, updates, send, now = new Date()) {
   const report = { tests: 0, subscriptions: 0, alerts: 0, cancellations: 0 };
   const local = new Date(now.getTime() - 5 * 3600000).toISOString();
+  state.notices ??= {};
+  state.replies ??= {};
   if (items?.length) {
-    const changes = items.filter(item => state.initialized && state.seen[item.id] !== item.updated);
+    const changes = [];
+    for (const item of items) {
+      const formatted = notice(item);
+      const revision = item.updated + '/' + createHash('sha256').update(JSON.stringify([item.title,item.summary,item.kev,item.severity,item.sources])).digest('hex').slice(0,20);
+      const previous = state.seen[item.id];
+      if (state.initialized && previous !== revision && previous !== item.updated) changes.push(item);
+      state.seen[item.id] = revision;
+      state.notices[item.id] = formatted;
+    }
     for (const sub of Object.values(state.subscribers)) {
       sub.pending = [...new Set([...sub.pending, ...changes.map(item => item.id)])];
     }
-    for (const item of items) state.seen[item.id] = item.updated;
     state.initialized = true;
   }
   for (const update of updates) {
@@ -42,42 +114,71 @@ export async function cycle(state, items, updates, send, now = new Date()) {
       let reply;
       if (['/prueba','/start prueba'].includes(command)) {
         reply = 'Prueba de AuraByte recibida. El bot puede enviarte mensajes en este chat.';
-        if (items?.length) reply += '\nAviso del radar: ' + items[0].id + '\n' + site;
+        if (items?.length) reply += '\n\nEjemplo del radar\n' + notice(items[0]);
       } else if (['/start instant','/start daily','/inmediatas','/diario'].includes(command)) {
         const daily = ['/start daily','/diario'].includes(command);
         const sub = state.subscribers[chat] ?? { pending: [], lastDay: '' };
         sub.frequency = daily ? 'daily' : 'instant';
         state.subscribers[chat] = sub;
+        sub.remaining = 0;
         reply = 'Suscripción activa. ' + (daily ? 'Recibirás el resumen diario cuando haya novedades.' : 'Recibirás alertas cuando el radar detecte novedades.') + ' Usa /stop para darte de baja.';
       } else if (['/stop','/baja'].includes(command)) {
         delete state.subscribers[chat];
+        delete state.replies[chat];
         reply = 'Tu suscripción está cancelada.';
       } else if (['/start','/help','/ayuda'].includes(command)) {
         reply = 'AuraByte Radar. Elige /inmediatas o /diario para suscribirte. Usa /prueba para comprobar la entrega o /stop para darte de baja.';
       }
       if (reply) {
-        const delivered = await send(chat, reply);
-        if (!delivered) delete state.subscribers[chat];
-        else if (command.includes('prueba')) report.tests++;
-        else if (reply.startsWith('Suscripción')) report.subscriptions++;
-        else if (reply.includes('cancelada')) report.cancellations++;
+        (state.replies[chat] ??= []).push(reply);
       }
     }
     state.offset = update.update_id + 1;
   }
-  for (const [chat, sub] of Object.entries(state.subscribers)) {
-    if (!sub.pending.length) continue;
-    const day = local.slice(0, 10);
-    if (sub.frequency === 'daily' && (local.slice(11, 13) < '08' || sub.lastDay === day)) continue;
-    const title = sub.frequency === 'daily' ? 'Resumen diario de AuraByte' : 'Alerta de AuraByte';
-    const message = title + ' · ' + sub.pending.length + ' avisos nuevos o actualizados\n' +
-      sub.pending.slice(0, 10).join(', ') + '\n' + site + '\nBaja: /stop';
-    if (await send(chat, message)) {
-      sub.pending = [];
-      sub.lastDay = day;
-      report.alerts++;
-    } else delete state.subscribers[chat];
+  async function deliver(chat, message) {
+    try { return await send(chat, message); }
+    catch { report.deferred = (report.deferred || 0) + 1; return null; }
   }
+  for (const [chat, replies] of Object.entries(state.replies)) {
+    while (replies.length) {
+      const reply = replies[0];
+      const delivered = await deliver(chat, reply);
+      if (delivered === null) break;
+      if (!delivered) { delete state.subscribers[chat]; replies.length = 0; break; }
+      replies.shift();
+      if (reply.startsWith('Prueba')) report.tests++;
+      else if (reply.startsWith('Suscripción')) report.subscriptions++;
+      else if (reply.includes('cancelada')) report.cancellations++;
+    }
+    if (!replies.length) delete state.replies[chat];
+  }
+  const subscribers = Object.entries(state.subscribers);
+  const next = subscribers.findIndex(([chat]) => chat === state.lastDeliveredChat) + 1;
+  for (const [chat, sub] of [...subscribers.slice(next), ...subscribers.slice(0,next)]) {
+    if (!sub.pending.length || state.replies[chat]) continue;
+    const day = local.slice(0, 10);
+    const daily = sub.frequency === 'daily';
+    if (daily && !sub.remaining && (local.slice(11, 13) < '08' || sub.lastDay === day)) continue;
+    if (daily && !sub.remaining) sub.remaining = sub.pending.length;
+    const count = daily ? sub.remaining : sub.pending.length;
+    const lines = [daily ? 'Resumen diario de AuraByte' : 'Novedades de AuraByte'];
+    for (const id of sub.pending.slice(0, count)) {
+      const entry = state.notices[id] || notice({id});
+      if (lines.join('\n\n').length + entry.length > 3850) break;
+      lines.push(entry);
+    }
+    const sent = lines.length - 1;
+    const delivered = await deliver(chat, lines.join('\n\n') + '\n\nBaja: /stop');
+    if (delivered === null) continue;
+    if (!delivered) { delete state.subscribers[chat]; continue; }
+    state.lastDeliveredChat = chat;
+    sub.pending.splice(0, sent);
+    sub.remaining = daily ? count - sent : 0;
+    sub.lastDay = day;
+    report.alerts++;
+  }
+  const keep = new Set(Object.values(state.subscribers).flatMap(sub => sub.pending));
+  for (const id of Object.keys(state.notices)) if (!keep.has(id)) delete state.notices[id];
   return report;
 }
 
@@ -85,12 +186,19 @@ async function main() {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const expected = process.env.TELEGRAM_BOT_NAME?.trim().replace(/^@/, '').toLowerCase();
   if (!token || expected !== 'aurabytealertasbot') throw Error('Revisa los secretos de Telegram.');
+  let pauseUntil = 0;
+  const deadline = Date.now() + 5 * 60000;
   async function telegram(method, body = {}) {
+    if (method === 'sendMessage' && (Date.now() < pauseUntil || Date.now() > deadline)) throw Error('Entrega aplazada');
     const res = await fetch('https://api.telegram.org/bot' + token + '/' + method, {
       method: 'POST', redirect:'error', headers: {'Content-Type':'application/json'},
       body: JSON.stringify(body), signal: AbortSignal.timeout(20000)
     });
     if (method === 'sendMessage' && res.status === 403) return null;
+    if (res.status === 429) {
+      const retry = (await res.json()).parameters?.retry_after || 60;
+      pauseUntil = Date.now() + retry * 1000;
+    }
     if (!res.ok) throw Error('Telegram ' + method + ': HTTP ' + res.status);
     const data = await res.json();
     if (!data.ok) throw Error('Telegram rechazó ' + method);
@@ -104,7 +212,11 @@ async function main() {
     const res = await fetch(feed, { signal:AbortSignal.timeout(20000) });
     if (res.ok) items = (await res.json()).items?.filter(i => typeof i.id === 'string' && typeof i.updated === 'string');
   } catch { /* Los comandos de Telegram también funcionan durante una caída del radar. */ }
-  const updates = await telegram('getUpdates', {offset:state.offset, limit:100, allowed_updates:['message']});
+  let commandError = false;
+  let updates = [];
+  try { updates = await telegram('getUpdates', {offset:state.offset, limit:100, allowed_updates:['message']}); }
+  catch { commandError = true; console.warn('::warning::No se pudieron consultar los comandos. Se reintentará.'); }
+  await addProducts(state, items, updates);
   const report = await cycle(state, items, updates, async (chat_id, text) => {
     const result = await telegram('sendMessage', {chat_id, text, link_preview_options:{is_disabled:true}});
     return !!result?.message_id;
@@ -112,6 +224,9 @@ async function main() {
   writeFileSync(stateFile, encode(state, token), { mode:0o600 });
   console.log('Bot conectado. Avisos consultados:', items?.length ?? 0);
   console.log('Mensajes de prueba entregados:', report.tests, '| Altas confirmadas:', report.subscriptions, '| Alertas entregadas:', report.alerts);
+  if (report.deferred) console.warn('::warning::Hay mensajes pendientes de reintento.');
+  if (process.env.GITHUB_OUTPUT && (commandError || !items?.length || report.deferred))
+    appendFileSync(process.env.GITHUB_OUTPUT, 'degraded=true\n');
   if (!items?.length) console.warn('::warning::El radar no devolvió avisos en este ciclo.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
