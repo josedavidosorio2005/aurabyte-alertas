@@ -62,7 +62,10 @@ function Signup() {
     <div className="card-heading"><span className="icon-box violet"><Icon name="plane"/></span><h2 id="sub-title">Alertas por Telegram</h2></div>
     <p className="intro">Elige la frecuencia. En el chat de @AuraByteAlertasBot, pulsa Iniciar para confirmar tu suscripción.</p>
     <label className="form-field">Frecuencia<div className="select-wrap"><select value={frequency} onChange={e=>setFrequency(e.target.value)}><option value="instant">Al detectar novedades</option><option value="daily">Resumen diario</option></select><Icon name="chevron" size={16}/></div></label>
-    <a className="btn primary submit" href={'https://t.me/AuraByteAlertasBot?start='+frequency} target="_blank" rel="noopener noreferrer">Suscribirme en Telegram</a>
+    <a className="btn primary submit" href={'https://t.me/AuraByteAlertasBot?start='+frequency}>Suscribirme en Telegram</a>
+    <details className="hint"><summary>¿El enlace se cierra en tu teléfono?</summary>
+      <p>Abre la app de Telegram, toca la lupa y busca <strong>@AuraByteAlertasBot</strong>. Entra al chat, pulsa Iniciar y envía <code>{frequency === "daily" ? "/diario" : "/inmediatas"}</code> para suscribirte. Para probar la entrega, envía <code>/prueba</code>.</p>
+    </details>
     <p className="privacy"><Icon name="lock" size={15}/><span>Puedes darte de baja en el chat con /stop.</span></p>
   </section>;
 }
