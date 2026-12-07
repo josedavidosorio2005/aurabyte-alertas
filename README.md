@@ -32,3 +32,7 @@ En despliegues propios puede usarse un valor aleatorio independiente para RADAR_
 En Settings → Pages → Build and deployment, selecciona GitHub Actions. Cada cambio en main ejecuta pruebas, compila la interfaz y publica GitHub Pages. La web pública usa el servidor de Aurabyte Radar para los contactos, las confirmaciones y los envíos. Las versiones del servidor se despliegan en el alojamiento del Worker.
 
 Para probar la entrega, abre https://t.me/AuraByteAlertasBot?start=prueba y pulsa Iniciar. El flujo «Alertas de Telegram» muestra cuántas pruebas aceptó Telegram sin exponer las conversaciones.
+
+## Continuidad y seguimiento
+
+El bot conserva un cursor por fuente en su estado cifrado. Desde la instalación de esta versión, recorre las ventanas de modificación de NVD y GitHub y compara las versiones del catálogo CISA KEV. Las consultas paginadas continúan en ciclos sucesivos y conservan el cursor si falla la fuente. El primer catálogo de CISA sirve de referencia. El comando /estado muestra la frecuencia y la cola del chat. La web consulta el resultado del último ciclo de Telegram y permite guardar los filtros en el dispositivo o compartirlos por enlace.

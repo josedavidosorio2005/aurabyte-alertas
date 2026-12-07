@@ -104,3 +104,27 @@ test('Los avisos conservan producto, criticidad y descripción y sobreviven a fa
   await cycle(state,[],[],async(chat,text)=>{if(chat==='uno') recovered.push(text);assert.ok(text.length<4096);return true});
  assert.deepEqual(recovered.join('\n').match(/CVE-TEST-\d+/g),items.map(i=>i.id));
 });
+
+test('El historial retoma la página tras un fallo y recupera un aviso ausente del panel',async()=>{
+ const {recoveredNotices}=await import('../scripts/telegram-history.mjs');
+ const state={seen:{}}, start=Date.parse('2026-12-07T12:00Z');
+ const cve={cve:{id:'CVE-2026-12345',lastModified:'2026-12-07T12:05:00Z',descriptions:[{lang:'es',value:'Producto de prueba'}]}};
+ let attempts=0;
+ async function read(source,cursor){
+  if(source==='NVD'){
+    attempts++;
+    if(attempts===1)throw Error('temporal');
+    assert.equal(cursor.start,new Date(start).toISOString());
+    return {rows:[cve],state:{start:'2026-12-07T12:10:00Z'},done:true};
+  }
+  return {rows:[],state:{...cursor,version:'v1'},done:true};
+ }
+ await recoveredNotices(state,[],{},start,read);
+ const failed=await recoveredNotices(state,[],{},start+600000,read);
+ assert.deepEqual(failed.failures,['NVD']);
+ const resumed=await recoveredNotices(state,[],{},start+960000,read);
+ assert.equal(resumed.items[0].id,cve.cve.id);
+ assert.equal(state.history.NVD.cursor.start,'2026-12-07T12:10:00Z');
+ const next=await recoveredNotices(state,[],{},start+970000,read);
+ assert.deepEqual(next.items,[]);
+});

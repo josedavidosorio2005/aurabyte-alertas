@@ -56,6 +56,32 @@ const apiPath=(path:string)=>typeof window!=="undefined" && window.location.host
 const logoPath=()=>typeof window!=="undefined" && window.location.hostname==="josedavidosorio2005.github.io" ? "/aurabyte-alertas/favicon.svg" : "/favicon.svg";
 function Brand() {return <a className="brand" href="#inicio" aria-label="Aurabyte Radar, inicio"><img src={logoPath()} width="35" height="35" alt=""/><span>Aurabyte <b>Radar</b></span></a>;}
 
+function TelegramStatus() {
+  const [run,setRun]=useState<{conclusion:string; updated_at:string}|null>(null);
+  const [unavailable,setUnavailable]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    async function refresh(){
+      if(document.hidden) return;
+      try {
+        const response=await fetch("https://api.github.com/repos/josedavidosorio2005/aurabyte-alertas/actions/workflows/canales.yml/runs?branch=main&status=completed&per_page=1",{signal:controller.signal});
+        if(!response.ok) throw Error();
+        const latest=(await response.json()).workflow_runs?.[0];
+        if(!latest?.updated_at || !latest.conclusion) throw Error();
+        if(!controller.signal.aborted){setRun(latest);setUnavailable(false);}
+      }catch{if(!controller.signal.aborted)setUnavailable(true);}
+    }
+    void refresh();
+    const timer=window.setInterval(refresh,300000);
+    return ()=>{controller.abort();window.clearInterval(timer);};
+  },[]);
+  const late=run && Date.now()-Date.parse(run.updated_at)>3600000;
+  const label=unavailable?"No se pudo comprobar el estado":!run?"Consultando estado…":run.conclusion!=="success"?"Último ciclo con incidencia":late?"Más de una hora sin ciclo confirmado":"Último ciclo correcto";
+  return <div className="telegram-status"><Icon name="signal" size={16}/><div><strong>{label}</strong>
+    {run && <small>{fecha(run.updated_at)} · Colombia</small>}
+    <a href="https://github.com/josedavidosorio2005/aurabyte-alertas/actions/workflows/canales.yml" target="_blank" rel="noopener noreferrer">Ver historial de envíos</a></div></div>;
+}
+
 function Signup() {
   const [frequency,setFrequency]=useState("instant");
   const [shared,setShared]=useState("");
@@ -78,7 +104,8 @@ function Signup() {
     <details className="hint"><summary>¿El enlace se cierra en tu teléfono?</summary>
       <p>Abre la app de Telegram, toca la lupa y busca <strong>@AuraByteAlertasBot</strong>. Entra al chat, pulsa Iniciar y envía <code>{frequency === "daily" ? "/diario" : "/inmediatas"}</code> para suscribirte. Para probar la entrega, envía <code>/prueba</code>.</p>
     </details>
-    <p className="privacy"><Icon name="lock" size={15}/><span>Puedes darte de baja en el chat con /stop.</span></p>
+    <p className="privacy"><Icon name="lock" size={15}/><span>Consulta tu suscripción con /estado o cancélala con /stop.</span></p>
+    <TelegramStatus/>
   </section>;
 }
 
@@ -92,10 +119,45 @@ function ManageForm({request,onClose}:{request:Manage;onClose:()=>void}) {
   return <section className="manage panel"><div><h2>{confirm?"Confirmar suscripción":"Cancelar suscripción"}</h2><p>{confirm?"Confirma que quieres recibir estas alertas.":"Confirma que quieres dejar de recibir estas alertas."}</p><div role="status">{msg}</div></div><div className="manage-actions">{!done && <button className="btn primary" disabled={busy} onClick={run}>{busy?"Procesando…":confirm?"Confirmar alta":"Confirmar baja"}</button>}<button className="btn light" onClick={onClose} disabled={busy}>Cerrar</button></div></section>;
 }
 
+type RadarView = {query:string;severity:string;kev:boolean};
+function parseView(params:URLSearchParams):RadarView {
+  const level=params.get("nivel") || "all";
+  return {query:(params.get("q") || "").slice(0,140),severity:Object.hasOwn(severities,level)?level:"all",kev:params.get("kev")==="1"};
+}
+
 export default function Home() {
   const [data,setData]=useState<Radar|null>(null),[fail,setFail]=useState(false),[busy,setBusy]=useState(true);
   const [query,setQuery]=useState(""),[severity,setSeverity]=useState("all"),[kev,setKev]=useState(false),[limit,setLimit]=useState(10),[menu,setMenu]=useState(false);
   const [manage,setManage]=useState<Manage|null>(null);
+  const [viewMessage,setViewMessage]=useState("");
+  useEffect(()=>{
+    let params=new URLSearchParams(window.location.search);
+    if(!["q","nivel","kev"].some(key=>params.has(key))) {
+      try {params=new URLSearchParams(localStorage.getItem("aurabyte:radar-view") || "");}catch{}
+    }
+    const view=parseView(params);
+    setQuery(view.query);setSeverity(view.severity);setKev(view.kev);
+  },[]);
+  function viewParams(){
+    const params=new URLSearchParams();
+    if(query.trim()) params.set("q",query.trim());
+    if(severity!=="all") params.set("nivel",severity);
+    if(kev) params.set("kev","1");
+    return params;
+  }
+  function saveView(){
+    try{localStorage.setItem("aurabyte:radar-view",viewParams().toString());setViewMessage("Vista guardada en este dispositivo.");}
+    catch{setViewMessage("El navegador no permite guardar esta vista.");}
+  }
+  async function shareView(){
+    const params=viewParams();
+    // Include an explicit empty filter so a saved local view never overrides a shared view.
+    if(!params.size)params.set("q","");
+    const url=new URL(window.location.pathname,window.location.origin);
+    url.search=params.toString();url.hash="alertas";
+    try{await navigator.clipboard.writeText(url.href);setViewMessage("Enlace a esta vista copiado.");}
+    catch{setViewMessage(url.href);}
+  }
   const inFlight=useRef(false);
   const sync=useCallback(async()=>{
     if(inFlight.current) return;inFlight.current=true;setBusy(true);
@@ -112,7 +174,7 @@ export default function Home() {
   const successful=data?.sources.filter(s=>s.lastSuccess) || [];
   const latest=successful.map(s=>s.lastSuccess!).sort((a,b)=>new Date(b).getTime()-new Date(a).getTime())[0];
   const hasFilter=!!query || kev || severity!=="all";
-  function reset(){setQuery("");setSeverity("all");setKev(false);setLimit(10);}
+  function reset(){setQuery("");setSeverity("all");setKev(false);setLimit(10);setViewMessage("");}
   return <>
     <a href="#alertas" className="skip">Saltar a las alertas</a>
     <header className="top" id="inicio"><div className="wrap top-inner"><Brand/><nav className={menu?"nav open":"nav"} aria-label="Navegación principal"><a href="#alertas" onClick={()=>setMenu(false)}>Alertas</a><a href="#fuentes" onClick={()=>setMenu(false)}>Fuentes</a><a href="#suscripcion" onClick={()=>setMenu(false)}>Suscripción</a></nav><a className="head-cta" href="#suscripcion"><Icon name="bell" size={17}/>Recibir alertas</a><button className="menu-btn" type="button" aria-label={menu?"Cerrar menú":"Abrir menú"} aria-expanded={menu} onClick={()=>setMenu(!menu)}><Icon name={menu?"close":"menu"}/></button></div></header>
@@ -124,6 +186,8 @@ export default function Home() {
           <div className="section-line"><div><div className="section-kicker"><i/> Monitor de avisos</div><h2 id="feed-title">Últimas alertas</h2></div><button className="refresh" disabled={busy} onClick={sync} aria-label="Actualizar el panel"><Icon name="refresh" size={17}/><span>{busy?"Actualizando":"Actualizar"}</span></button></div>
           <div className="filters"><label className="search"><Icon name="search" size={19}/><span className="sr-only">Buscar por CVE, producto o fuente</span><input value={query} onChange={e=>{setQuery(e.target.value);setLimit(10);}} placeholder="Buscar CVE, producto o fuente…" type="search"/></label><label className="severity-select"><span className="sr-only">Filtrar por severidad</span><Icon name="filter" size={16}/><select value={severity} onChange={e=>{setSeverity(e.target.value);setLimit(10);}}><option value="all">Severidad</option>{Object.entries(severities).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><Icon name="chevron" size={14}/></label></div>
           <div className="feed-meta"><label className="check"><input type="checkbox" checked={kev} onChange={e=>{setKev(e.target.checked);setLimit(10);}}/>Solo explotación confirmada</label><span>{data?`${filtered.length} ${filtered.length===1?"aviso":"avisos"}`:""}</span></div>
+          <div className="view-actions"><button type="button" onClick={saveView}>Guardar mi vista</button><button type="button" onClick={shareView}>Copiar enlace a esta vista</button>{hasFilter && <button type="button" onClick={reset}>Quitar filtros</button>}</div>
+          {viewMessage && <p className="hint" role="status">{viewMessage}</p>}
           {fail && <p className="warning" role="status">No se pudo actualizar el panel.{data?" Se muestra la última consulta disponible.":" Puedes volver a intentar la consulta."}</p>}
           {data?.sources.some(s=>s.error) && <p className="warning" role="status">Hay fuentes pendientes de sincronización. Consulta su estado en Fuentes.</p>}
           {filtered.length>0?<div className="alert-list">{filtered.slice(0,limit).map(i=><details className="alert-row" key={i.id}><summary><div className="row-main"><div className="row-flags"><span className={`severity s-${i.severity}`}><i/>{severities[i.severity] || severities.unknown}</span>{i.kev && <span className="kev-tag">Explotación confirmada</span>}</div><code>{i.id}</code>{i.title!==i.id && <h3>{i.title}</h3>}<div className="row-meta"><span>{i.sources.map(s=>s.name).join(" · ")}</span><span>{fecha(i.updated)}</span></div></div><span className="row-toggle"><Icon name="chevron" size={17}/></span></summary><div className="detail-body">{i.summary && <p>{i.summary}</p>}<div className="detail-links">{i.sources.map((s,idx)=>{const href=safeLink(s.url);return href?<a href={href} target="_blank" rel="noopener noreferrer" key={s.name+idx}>{s.name}<Icon name="link" size={14}/></a>:null;})}</div></div></details>)}</div>:<div className="empty"><span className="empty-icon"><Icon name="crosshair" size={27}/></span><h3>{busy && !data?"Consultando las fuentes…":hasFilter?"Ningún aviso coincide con los filtros":fail?"El panel está sin conexión":"Aún no hay avisos sincronizados"}</h3><p>{hasFilter?"Prueba con otro identificador o cambia la severidad.":busy && !data?"Los avisos aparecerán aquí cuando termine la consulta.":fail?"Usa Actualizar para repetir la consulta.":"Las novedades aparecerán aquí después de la primera sincronización."}</p>{hasFilter && <button className="text-btn" onClick={reset}>Quitar filtros</button>}</div>}

@@ -1,5 +1,6 @@
 import { createHash, createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { recoveredNotices } from './telegram-history.mjs';
 import { pathToFileURL } from 'node:url';
 
 const site = 'https://josedavidosorio2005.github.io/aurabyte-alertas/';
@@ -93,6 +94,8 @@ export async function cycle(state, items, updates, send, now = new Date()) {
   if (items?.length) {
     const changes = [];
     for (const item of items) {
+      const latestKnown = state.seen[item.id]?.split('/')[0];
+      if (latestKnown && item.updated < latestKnown) continue;
       const formatted = notice(item);
       const revision = item.updated + '/' + createHash('sha256').update(JSON.stringify([item.title,item.summary,item.kev,item.severity,item.sources])).digest('hex').slice(0,20);
       const previous = state.seen[item.id];
@@ -122,12 +125,18 @@ export async function cycle(state, items, updates, send, now = new Date()) {
         state.subscribers[chat] = sub;
         sub.remaining = 0;
         reply = 'Suscripción activa. ' + (daily ? 'Recibirás el resumen diario cuando haya novedades.' : 'Recibirás alertas cuando el radar detecte novedades.') + ' Usa /stop para darte de baja.';
+      } else if (command === '/estado') {
+        const sub = state.subscribers[chat];
+        reply = sub ? 'Tu suscripción está activa. Frecuencia: ' +
+          (sub.frequency === 'daily' ? 'resumen diario' : 'al detectar novedades') +
+          '. Avisos pendientes: ' + sub.pending.length + '.' :
+          'Todavía no estás suscrito. Elige /inmediatas o /diario.';
       } else if (['/stop','/baja'].includes(command)) {
         delete state.subscribers[chat];
         delete state.replies[chat];
         reply = 'Tu suscripción está cancelada.';
       } else if (['/start','/help','/ayuda'].includes(command)) {
-        reply = 'AuraByte Radar. Elige /inmediatas o /diario para suscribirte. Usa /prueba para comprobar la entrega o /stop para darte de baja.';
+        reply = 'AuraByte Radar. Elige /inmediatas o /diario para suscribirte. Consulta /estado, comprueba la entrega con /prueba o usa /stop para darte de baja.';
       }
       if (reply) {
         (state.replies[chat] ??= []).push(reply);
@@ -216,6 +225,10 @@ async function main() {
   let updates = [];
   try { updates = await telegram('getUpdates', {offset:state.offset, limit:100, allowed_updates:['message']}); }
   catch { commandError = true; console.warn('::warning::No se pudieron consultar los comandos. Se reintentará.'); }
+  const snapshotAvailable = !!items?.length;
+  const recovered = await recoveredNotices(state,items,{GITHUB_READ_TOKEN:process.env.GITHUB_TOKEN,NVD_API_KEY:process.env.NVD_API_KEY});
+  items = recovered.items;
+  for (const source of recovered.failures) console.warn('::warning::Recuperación pendiente para ' + source);
   await addProducts(state, items, updates);
   const report = await cycle(state, items, updates, async (chat_id, text) => {
     const result = await telegram('sendMessage', {chat_id, text, link_preview_options:{is_disabled:true}});
@@ -225,9 +238,9 @@ async function main() {
   console.log('Bot conectado. Avisos consultados:', items?.length ?? 0);
   console.log('Mensajes de prueba entregados:', report.tests, '| Altas confirmadas:', report.subscriptions, '| Alertas entregadas:', report.alerts);
   if (report.deferred) console.warn('::warning::Hay mensajes pendientes de reintento.');
-  if (process.env.GITHUB_OUTPUT && (commandError || !items?.length || report.deferred))
+  if (process.env.GITHUB_OUTPUT && (commandError || !snapshotAvailable || report.deferred))
     appendFileSync(process.env.GITHUB_OUTPUT, 'degraded=true\n');
-  if (!items?.length) console.warn('::warning::El radar no devolvió avisos en este ciclo.');
+  if (!snapshotAvailable) console.warn('::warning::El radar no devolvió avisos en este ciclo.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch(err => { console.error(err.message); process.exitCode = 1; });

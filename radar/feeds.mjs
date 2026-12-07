@@ -44,7 +44,7 @@ export async function githubPlan(env) {
   if(row && (row.due>Date.now()||row.lease>Date.now()))return null;
   return githubWindow(JSON.parse(row?.cursor||'{}'),Date.now());
 }
-async function page(source,state,env,now,provided) {
+export async function readSourcePage(source,state,env,now,provided) {
   if(source===KEV){
     let catalog;
     try {catalog=await getJson('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json')}
@@ -92,7 +92,7 @@ export async function refresh(env, source, provided) {
   if(!acquired)return;
   try {
     const state=JSON.parse(acquired.cursor || '{}');
-    const {rows,state:next,done}=await page(source,state,env,now,provided);
+    const {rows,state:next,done}=await readSourcePage(source,state,env,now,provided);
     const notify=!!(source===KEV?state.version:state.initialized);
     const events=rows.map(v=>normalize(source,v)).filter(Boolean);
     // JSON batches keep D1 parameter counts bounded and allow safe replay after partial writes.

@@ -197,3 +197,12 @@ footer {background:white;border-top:1px solid var(--line)}
 .privacy svg {flex:none;margin-top:.12rem}
 .attribution {color:var(--muted);font-size:.79rem;line-height:1.5;border-top:1px solid #e5e9ef;margin-top:.75rem;padding-top:.6rem}
 .rss {display:flex;align-items:center;gap:.37rem;text-decoration:none;font-size:.88rem;font-weight:600}.rss:hover {text-decoration:underline;color:var(--blue)}
+
+.telegram-status {display:flex;align-items:flex-start;gap:.55rem;padding-top:.85rem;margin-top:.85rem;border-top:1px solid var(--line);font-size:.86rem}
+.telegram-status strong,.telegram-status small,.telegram-status a {display:block}
+.telegram-status small {color:var(--muted);margin:.16rem 0}
+.telegram-status a {text-decoration:underline}
+
+.view-actions {display:flex;align-items:center;gap:.7rem 1rem;flex-wrap:wrap;margin:0 0 .75rem}
+.view-actions button {background:transparent;border:0;padding:.3rem 0;color:var(--muted);font-size:.88rem;text-decoration:underline;cursor:pointer}
+.view-actions + [role="status"] {overflow-wrap:anywhere}
