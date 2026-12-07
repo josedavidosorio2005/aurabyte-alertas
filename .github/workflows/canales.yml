@@ -42,6 +42,12 @@ jobs:
           if bot.lower()!=conf['TELEGRAM_BOT_NAME'].strip().lstrip('@').lower():
               raise SystemExit('El token y el nombre corresponden a bots distintos.')
           print('Telegram confirmó la identidad de @'+bot,flush=True)
+          if bot.lower()!='aurabytealertasbot': raise SystemExit('El bot configurado no es AuraByteAlertasBot.')
+          with client.open('https://api.telegram.org/bot'+token+'/getWebhookInfo',timeout=15) as r:
+              if json.load(r)['result']['url']: raise SystemExit('El bot ya tiene un webhook activo.')
+          print('Bot de AuraByte verificado y disponible para consultar mensajes.',flush=True)
+          conf['TELEGRAM_BOT_TOKEN']=token
+          conf['TELEGRAM_BOT_NAME']=bot
           base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
           url = base + ('&' if '?' in base else '?') + urllib.parse.urlencode({'audience': origin})
           req = urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
@@ -52,5 +58,6 @@ jobs:
               with client.open(req,timeout=30) as r: print(json.load(r)['message'])
           except urllib.error.HTTPError as err:
               body=err.read(2048)
-              reason='acceso denegado por el servidor' if b'Acceso denegado' in body else 'respuesta del alojamiento'
+              reason=next((msg for msg in ['Acceso denegado','Revisa los secretos del canal','Almacenamiento no disponible','Bad Request','Cloudflare'] if msg.encode() in body),'respuesta del alojamiento')
+              print('Respuesta del servidor:',err.headers.get('content-type'),flush=True)
               raise SystemExit(f'Activación rechazada: HTTP {err.code}, {reason}.')
