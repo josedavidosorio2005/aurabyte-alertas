@@ -32,10 +32,25 @@ jobs:
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self,*args): return None
           client = urllib.request.build_opener(NoRedirect())
+          client.addheaders = [('User-Agent', 'Aurabyte-Radar')]
+          token=conf['TELEGRAM_BOT_TOKEN'].strip()
+          try:
+              with client.open('https://api.telegram.org/bot'+token+'/getMe',timeout=15) as r:
+                  bot=json.load(r)['result']['username']
+          except Exception:
+              raise SystemExit('Telegram no pudo validar TELEGRAM_BOT_TOKEN.')
+          if bot.lower()!=conf['TELEGRAM_BOT_NAME'].strip().lstrip('@').lower():
+              raise SystemExit('El token y el nombre corresponden a bots distintos.')
+          print('Telegram confirmó la identidad de @'+bot,flush=True)
           base = os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
           url = base + ('&' if '?' in base else '?') + urllib.parse.urlencode({'audience': origin})
           req = urllib.request.Request(url,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN']})
           with client.open(req,timeout=20) as r: jwt = json.load(r)['value']
           conf['channel']=channel
           req = urllib.request.Request(origin+'/api/configure',data=json.dumps(conf).encode(),headers={'Authorization':'Bearer '+jwt,'Content-Type':'application/json'})
-          with client.open(req,timeout=30) as r: print(json.load(r)['message'])
+          try:
+              with client.open(req,timeout=30) as r: print(json.load(r)['message'])
+          except urllib.error.HTTPError as err:
+              body=err.read(2048)
+              reason='acceso denegado por el servidor' if b'Acceso denegado' in body else 'respuesta del alojamiento'
+              raise SystemExit(f'Activación rechazada: HTTP {err.code}, {reason}.')
