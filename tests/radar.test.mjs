@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {webcrypto,randomBytes} from 'node:crypto';
 import {handleApi} from '../radar/api.mjs';
-import {manage,subscribe,dispatch} from '../radar/channels.mjs';
+import {manage,subscribe,telegramUpdates,dispatch} from '../radar/channels.mjs';
 import {token,unseal} from '../radar/crypto.mjs';
 import {normalize,merge,feeds,readRadar} from '../radar/feeds.mjs';
 if (!globalThis.crypto) globalThis.crypto=webcrypto;
@@ -14,19 +14,26 @@ function setup(){
  function stmt(query,args=[]){const s=sql.prepare(query);return{bind:(...args)=>stmt(query,args),first:async()=>s.get(...args),all:async()=>({results:s.all(...args)}),run:async()=>s.run(...args)}}
  return {sql,env:{DB:{prepare:stmt,batch:async arr=>Promise.all(arr.map(a=>a.all()))},RADAR_KEY:randomBytes(32).toString('base64'),PUBLIC_ORIGIN:'https://test.invalid'}};
 }
-const body={channel:'email',destination:'example@example.org',consent:true,frequency:'instant'};
+const body={channel:'telegram',consent:true,frequency:'instant'};
 const request=new Request('https://test.invalid/api/subscribe',{method:'POST',headers:{Origin:'https://test.invalid'}});
-test('La lista de espera cifra y deduplica, sin activar envíos',async()=>{
- const {env,sql}=setup();await subscribe(request,env,body);await subscribe(request,env,body);
- const rows=sql.prepare('select * from people').all();assert.equal(rows.length,1);assert.equal(rows[0].active,-1);assert.ok(!rows[0].address.includes('example'));assert.equal(await unseal(env,rows[0].address),body.destination);
- await assert.rejects(subscribe(request,env,{...body,consent:false}));await assert.rejects(subscribe(request,env,{...body,channel:'telegram'}));
+test('Solo permite altas por Telegram cuando el bot está disponible',async()=>{
+ const {env,sql}=setup();
+ for(const channel of ['email','whatsapp','telegram']) await assert.rejects(subscribe(request,env,{...body,channel}));
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM people').get().n,0);
 });
 test('El alta, la entrega y la baja verifican tokens y contactos',async()=>{
- const {env,sql}=setup();Object.assign(env,{EMAIL_FROM:'radar@example.org',RESEND_API_KEY:'mock'});
- const old=globalThis.fetch, sent=[];globalThis.fetch=async(u,c)=>{sent.push(JSON.parse(c.body));return Response.json({id:'mock'})};
+ const {env,sql}=setup();Object.assign(env,{TELEGRAM_BOT_NAME:'PruebaBot',TELEGRAM_BOT_TOKEN:'mock'});
+ const old=globalThis.fetch, sent=[];let start;
+ globalThis.fetch=async(u,c)=>{
+  if(u.endsWith('/getUpdates'))return Response.json({result:[{update_id:1,message:{text:'/start '+start,from:{id:123},chat:{id:123,type:'private'}}}]});
+  sent.push(JSON.parse(c.body));return Response.json({ok:true});
+ };
  try{
-  await subscribe(request,env,body);const p=sql.prepare('select * from people').get();assert.equal(sent.length,1);
-  const conf=await token(env,p.id,'confirm');await assert.rejects(manage(env,{action:'stop',token:conf}));await manage(env,{action:'confirm',token:conf});
+  const signup=await subscribe(request,env,body);
+  start=new URL(signup.url).searchParams.get('start');
+  await telegramUpdates(env);
+  const p=sql.prepare('select * from people').get();
+  assert.equal(p.active,1);assert.equal(await unseal(env,p.address),'123');
   sql.prepare('INSERT INTO events(source,id,version,updated,title,summary,severity,url,notify) VALUES(?,?,?,?,?,?,?,?,1)').run(feeds[0],'CVE-2026-10000','v1','2026-12-01','Title','Summary','unknown','https://www.cisa.gov/');
   await dispatch(env);await dispatch(env);assert.equal(sent.length,2);assert.match(sent[1].text,/CVE-2026-10000/);
   await manage(env,{action:'stop',token:await token(env,p.id,'stop')});assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM people').get().n,0);
