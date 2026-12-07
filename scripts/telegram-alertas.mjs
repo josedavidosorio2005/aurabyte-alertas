@@ -1,5 +1,6 @@
-import { createHash, createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { createHmac, createHash, createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { matches,unpack,describe } from '../shared/telegram-profile.mjs';
 import { recoveredNotices } from './telegram-history.mjs';
 import { pathToFileURL } from 'node:url';
 
@@ -42,6 +43,22 @@ export function productsFromCve(record) {
   return [...names];
 }
 
+export function cveAdvice(record) {
+  const cna=record?.containers?.cna || {};
+  const ranges=[];
+  for (const product of cna.affected || []) {
+    const label=product.product || product.packageName;
+    if(!label || /^(n\/a|unknown|unspecified)$/i.test(label)) continue;
+    for(const v of product.versions || []) {
+      if(v.status!=='affected'||!v.version||v.version==='n/a'||v.changes?.length) continue;
+      const bounded=v.lessThan && v.lessThan!=='*' ? ' a < '+v.lessThan : v.lessThanOrEqual && v.lessThanOrEqual!=='*' ? ' a ≤ '+v.lessThanOrEqual : '';
+      if(v.version!=='*' || bounded) ranges.push(label+' '+v.version+bounded);
+    }
+  }
+  const advisoryText=entries=>excerpt(entries?.find(x=>x.lang==='es')?.value || entries?.find(x=>x.lang==='en')?.value,230);
+  return {ranges:excerpt(ranges.join('; '),220),solution:advisoryText(cna.solutions),workaround:advisoryText(cna.workarounds)};
+}
+
 async function addProducts(state, items, updates) {
   state.products ??= {};
   const latest = items || [];
@@ -62,13 +79,16 @@ async function addProducts(state, items, updates) {
         if (!res.ok) return;
         const record=await res.json();
         if (record.cveMetadata?.cveId===item.id && record.cveMetadata.state==='PUBLISHED')
-          state.products[item.id]={updated:item.updated,names:productsFromCve(record)};
+          state.products[item.id]={updated:item.updated,names:productsFromCve(record),advice:cveAdvice(record)};
       } catch { /* El aviso original sigue disponible si falla el enriquecimiento. */ }
     }));
   }
   const keep=new Set(latest.map(i=>i.id));
   for (const id of Object.keys(state.products)) if (!keep.has(id) && !pending.has(id) && latest.length) delete state.products[id];
-  for (const item of latest) item.products=state.products[item.id]?.updated===item.updated ? state.products[item.id].names : [];
+  for (const item of latest) {
+    const cached=state.products[item.id];
+    if(cached?.updated===item.updated){item.products=cached.names;item.advice=cached.advice;}
+  }
 }
 function notice(item) {
   const summary = excerpt(item.summary || item.title, 320);
@@ -82,6 +102,10 @@ function notice(item) {
     component ? 'Afecta a: ' + component : 'Alcance según la fuente: ' + (excerpt(item.title,160) || 'sin especificar'),
     detail && detail !== component && 'Descripción: ' + detail,
     !detail && !component && 'La fuente aún no detalla el alcance.',
+    item.advice?.ranges && 'Versiones afectadas: '+item.advice.ranges,
+    item.fixed && 'Versión con corrección publicada: '+item.fixed,
+    item.advice?.solution && 'Solución publicada: '+item.advice.solution,
+    item.advice?.workaround && 'Mitigación publicada: '+item.advice.workaround,
     item.kev && 'CISA confirma explotación conocida.',
     source?.url || site].filter(Boolean).join('\n');
 }
@@ -112,7 +136,7 @@ export async function cycle(state, items, updates, send, now = new Date()) {
       state.notices[item.id] = formatted;
     }
     for (const sub of Object.values(state.subscribers)) {
-      sub.pending = [...new Set([...sub.pending, ...changes.map(item => item.id)])];
+      sub.pending = [...new Set([...sub.pending, ...changes.filter(item => matches(item,sub.profile)).map(item => item.id)])];
     }
     state.initialized = true;
   }
@@ -124,22 +148,25 @@ export async function cycle(state, items, updates, send, now = new Date()) {
       const input = String(m.text || '').trim().toLowerCase();
       let command = input.replace(/^\/([a-z]+)@aurabytealertasbot(?=\s|$)/, '/$1').replace(/\s+/g,' ');
       if (command === 'estado') command = '/estado';
+      const encoded = /^\/start(?:@aurabytealertasbot)?\s+(\S+)$/i.exec(String(m.text || '').trim())?.[1];
+      const profile = encoded && unpack(encoded);
       let reply;
       if (['/prueba','/start prueba'].includes(command)) {
         reply = 'Prueba de AuraByte recibida. El bot puede enviarte mensajes en este chat.';
         if (items?.length) reply += '\n\nEjemplo del radar\n' + notice(items[0]);
-      } else if (['/start instant','/start daily','/inmediatas','/diario'].includes(command)) {
+      } else if (profile || ['/start instant','/start daily','/inmediatas','/diario'].includes(command)) {
         const daily = ['/start daily','/diario'].includes(command);
         const sub = state.subscribers[chat] ?? { pending: [], lastDay: '' };
-        sub.frequency = daily ? 'daily' : 'instant';
+        if(profile){sub.profile=profile;sub.pending=[];}
+        sub.frequency = profile ? profile.frequency : daily ? 'daily' : 'instant';
         state.subscribers[chat] = sub;
         sub.remaining = 0;
-        reply = 'Suscripción activa. ' + (daily ? 'Recibirás el resumen diario cuando haya novedades.' : 'Recibirás alertas cuando el radar detecte novedades.') + ' Usa /stop para darte de baja.';
+        reply = profile ? 'Suscripción activa. '+describe(profile)+'. Baja: /stop.' : 'Suscripción activa. ' + (daily ? 'Recibirás el resumen diario cuando haya novedades.' : 'Recibirás alertas cuando el radar detecte novedades.') + ' Usa /stop para darte de baja.';
       } else if (command === '/estado') {
         const sub = state.subscribers[chat];
         reply = sub ? 'Tu suscripción está activa. Frecuencia: ' +
           (sub.frequency === 'daily' ? 'resumen diario' : 'al detectar novedades') +
-          '. Avisos pendientes: ' + sub.pending.length + '.' :
+          (sub.profile ? ' · '+describe({...sub.profile,frequency:sub.frequency}) : '') + '. Avisos pendientes: ' + sub.pending.length + '.' :
           'Todavía no estás suscrito. Elige /inmediatas o /diario.';
       } else if (['/stop','/baja'].includes(command)) {
         delete state.subscribers[chat];
@@ -207,6 +234,10 @@ async function main() {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const expected = process.env.TELEGRAM_BOT_NAME?.trim().replace(/^@/, '').toLowerCase();
   if (!token || expected !== 'aurabytealertasbot') throw Error('Revisa los secretos de Telegram.');
+  for(const role of ['webhook','sync']) {
+    const bearer=createHmac('sha256',token).update('aurabyte-bridge-v1/'+role).digest('hex');
+    console.log('Verificador '+role+': '+createHash('sha256').update(bearer).digest('hex'));
+  }
   let pauseUntil = 0;
   const deadline = Date.now() + 5 * 60000;
   async function telegram(method, body = {}) {
